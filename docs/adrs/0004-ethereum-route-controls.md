@@ -1620,7 +1620,14 @@ does not list before it.
   makes it cancelled here, never rebindable), and cancels a copy that
   should not run by its own number. An attacker who keeps forging cancels
   burns each copy too: Rebind repairs, it does not stop the attack, which
-  is the emergency recovery's case (ADR pr6375 §7.12). The same verifier
+  is the emergency recovery's case (ADR pr6375 §7.12). IBCAdmin's horizon
+  bounds a cancel's forward reach only: below its head a cancel reaches
+  every pending decision of the epoch, a pending kind 6 or kind 10
+  included, and a copy is a new recording whose 7-day delay starts again.
+  So once a kind 14 has disabled the recovery, a repair recorded before a
+  channel loss does not hold against a party that can forge governance
+  packets: it cancels the repair and then every copy (ADR pr6375 R10).
+  The same verifier
   can forge a recording acknowledgement (1, 5, 6 or 7) of a number IBCAdmin
   has not reached, inflating the known head: ibcgov then binds decisions
   further than 64 past IBCAdmin's real head, and a cancel of one of them

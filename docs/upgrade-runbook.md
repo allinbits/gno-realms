@@ -741,7 +741,11 @@ is permanent: nothing re-enables it, not a hand-over, not an upgrade, and a
 new deployment is the only way back. After it, a lost governance channel
 (the epoch client frozen or expired, a forged epoch switch) has no repair
 but a decision Ethereum already holds, and the route's escrow can be
-stranded for good (ADR pr6375 R2, R10, R15).
+stranded for good (ADR pr6375 R2, R10, R15). Even that decision holds only
+where nobody forges governance packets: a forged cancel cancels a pending
+repair, and each `Rebind` copy of it restarts its 7-day delay, so a party
+able to forge a kind 1 (a compromise of the governance client's validator
+set) leaves the channel with no repair at all.
 
 Criteria, all of them (ADR pr6375 §13), before proposing it:
 - the guardians' custody of the recovery is no longer wanted: they can no
@@ -750,7 +754,9 @@ Criteria, all of them (ADR pr6375 §13), before proposing it:
   run healthy (relayed, monitored, never frozen or expired) for a sustained
   period, with their alerting in place;
 - a kind 6 client, or a kind 10 to it, is ready to be recorded early in any
-  incident, since nothing else will restore the channel once it is lost;
+  incident, since nothing else will restore the channel once it is lost,
+  and GovDAO accepts that it restores nothing against a party forging
+  governance packets (above);
 - no recovery proposal is open or gathering approvals on IBCAdmin
   (`recovery()`): an open one suspends the disable until the guardians
   cancel it.
