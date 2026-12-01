@@ -36,6 +36,10 @@ import (
 // A burned dispatch of a past epoch is not rebindable: the new epoch's
 // governance decides it again. An attacker who keeps forging cancels burns
 // each copy too; that is the emergency recovery's case (ADR pr6375 §7.12).
+// A copy is a new recording on IBCAdmin, so its 7-day delay starts again,
+// and a cancel reaches every pending decision below IBCAdmin's head, a
+// repair (kind 6, kind 10) included. Once a kind 14 has disabled the
+// recovery, nothing covers that case (ADR pr6375 R10).
 
 // maxRebind bounds the numbers a Rebind call reads, and so the dispatches it
 // binds.
