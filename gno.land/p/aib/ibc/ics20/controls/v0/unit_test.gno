@@ -155,9 +155,18 @@ func TestUnitCodec(t *testing.T) {
 	if got.Config != m {
 		t.Fatalf("decoded %+v", got.Config)
 	}
-	m.Shift = MaxShift + 1
+	// Both upper bounds decode; one past either is refused, each on its own.
+	m.Decimals, m.Shift = MaxDecimals, MaxShift
 	p.Config = m
-	if _, err := DecodeParams(p.Encode()); err == nil {
-		t.Fatal("a shift out of range decoded")
+	if got, err := DecodeParams(p.Encode()); err != nil || got.Config != m {
+		t.Fatalf("the upper bounds: %+v, %v", got.Config, err)
+	}
+	for _, c := range [][2]int{{MaxDecimals + 1, 0}, {0, MaxShift + 1}} {
+		m.Decimals, m.Shift = c[0], c[1]
+		p.Config = m
+		_, err := DecodeParams(p.Encode())
+		if err == nil || err.Error() != "controls: params: decimals or shift out of range" {
+			t.Fatalf("decimals %d shift %d: %v", c[0], c[1], err)
+		}
 	}
 }

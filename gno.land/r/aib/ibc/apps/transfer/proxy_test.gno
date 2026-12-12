@@ -236,3 +236,19 @@ func TestVoucherNameBounded(cur realm, t *testing.T) {
 	uassert.Equal(t, strings.Repeat("c", 60)+"...", name(strings.Repeat("c", 60)+"ééé"))
 	uassert.Equal(t, "u?atom?", name("u\x01atom\x7f"))
 }
+
+// A voucher keeps the decimals it was created with (ADR pr6375 §5.5): asking
+// for it again with the same decimals returns it, with others panics and
+// leaves it unchanged.
+func TestVoucherDecimalsFixed(cur realm, t *testing.T) {
+	resetUpgradeState()
+	defer resetUpgradeState()
+
+	d := ics20.NewDenom("0xweth", ics20.NewHop(PortID, "ethereum-1")).IBCDenom()
+	tok := store.GetOrCreateVoucher(0, cur, "0xweth", d, 6)
+	uassert.Equal(t, 6, tok.GetDecimals())
+	uassert.Equal(t, tok.GetSymbol(), store.GetOrCreateVoucher(0, cur, "0xweth", d, 6).GetSymbol())
+	uassert.PanicsContains(t, cur, "has 6 decimals, not 7", func() { store.GetOrCreateVoucher(0, cur, "0xweth", d, 7) })
+	uassert.Equal(t, 6, store.VoucherToken(d).GetDecimals())
+	uassert.PanicsContains(t, cur, "negative decimals", func() { store.GetOrCreateVoucher(0, cur, "0xother", d+"x", -1) })
+}
