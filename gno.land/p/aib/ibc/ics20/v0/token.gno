@@ -2,7 +2,6 @@ package ics20
 
 import (
 	"chain"
-	"math"
 	"strconv"
 
 	"gno.land/p/nt/ufmt/v0"
@@ -12,7 +11,7 @@ import (
 type Token struct {
 	// the token denomination
 	Denom Denom
-	// the token amount to be transferred, in decimal digits
+	// the token amount to be transferred
 	Amount string
 }
 
@@ -27,26 +26,24 @@ func NewToken(baseDenom, amount string) Token {
 	}
 }
 
-// AmountUint256 parses the Token.Amount field: decimal digits only (no sign,
-// no space, no separator; leading zeros are read as strconv.ParseUint reads
-// them), below 2^256, the range of an ICS20 amount on the wire.
-func (t Token) AmountUint256() (uint256, error) {
-	amt, err := strconv.ParseUint256(t.Amount, 10)
-	if err != nil {
-		return 0, ufmt.Errorf("unable to parse amount %q into uint256: %v", t.Amount, err)
-	}
-	return amt, nil
-}
-
-// ToCoin converts a Token to a chain.Coin, whose amount is an int64: an
-// amount above math.MaxInt64 is refused, since no coin can hold it.
+// ToCoin converts a Token to an chain.Coin.
+//
+// The function parses the Token.Amount field and returns a new sdk.Coin with
+// the IBCDenom of the Token's Denom field and the parsed Amount.
+// If the Amount cannot be parsed, an error is returned with a wrapped error
+// message.
 func (t Token) ToCoin() (chain.Coin, error) {
-	amt, err := t.AmountUint256()
+	amt, err := t.AmountInt64()
 	if err != nil {
 		return chain.Coin{}, err
 	}
-	if amt > math.MaxInt64 {
-		return chain.Coin{}, ufmt.Errorf("amount %s is above the chain's coin maximum", t.Amount)
+	return chain.NewCoin(t.Denom.IBCDenom(), amt), nil
+}
+
+func (t Token) AmountInt64() (int64, error) {
+	amt, err := strconv.ParseInt(t.Amount, 10, 64)
+	if err != nil {
+		return 0, ufmt.Errorf("unable to parse amount %q into int64: %v", t.Amount, err)
 	}
-	return chain.NewCoin(t.Denom.IBCDenom(), int64(amt)), nil
+	return amt, nil
 }

@@ -60,8 +60,8 @@ func execute(cur realm, id int64) {
 
 // recv delivers a packet from Ethereum to the transfer app as the core does
 // after verifying its proof.
-func recv(cur realm, route string, seq uint64, denom, receiver string, amount uint256) types.RecvPacketResult {
-	data := ics20.NewFungibleTokenPacketData(denom, strconv.FormatUint256(amount, 10), "0x5f67a5398d91087d1b37a8a43436196a7830867f", receiver, "")
+func recv(cur realm, route string, seq uint64, denom, receiver string, amount int64) types.RecvPacketResult {
+	data := ics20.NewFungibleTokenPacketData(denom, strconv.FormatInt(amount, 10), "0x5f67a5398d91087d1b37a8a43436196a7830867f", receiver, "")
 	bz, err := abi.Marshal(data)
 	if err != nil {
 		panic(err)
@@ -108,9 +108,9 @@ func chainRoute(cur realm, id uint64) string {
 func setDenom(cur realm, route, denom, kind string) string {
 	r := revive(func() {
 		if kind == "mint" {
-			govern(cur, ibcgov.NewSetDenomRequest(cross(cur), route, denom, kind, 4_000, 10_000, 10, 1, 0, 0, 4_000, "", 0))
+			govern(cur, ibcgov.NewSetDenomRequest(cross(cur), route, denom, kind, 4_000, 10_000, 10, 1, 0, 0, 4_000, ""))
 		} else {
-			govern(cur, ibcgov.NewSetDenomRequest(cross(cur), route, denom, kind, 4_000, 0, 10, 1, 1_000, 1, 4_000, "0x00000000000000000000000000000000000c0001", 0))
+			govern(cur, ibcgov.NewSetDenomRequest(cross(cur), route, denom, kind, 4_000, 0, 10, 1, 1_000, 1, 4_000, "0x00000000000000000000000000000000000c0001"))
 		}
 	})
 	if r == nil {
@@ -135,7 +135,7 @@ func main(cur realm) {
 	a := chainRoute(cur, 1)
 	b := chainRoute(cur, 2)
 	const token = "0x1000000000000000000000000000000000203b0d"
-	execute(cur, govern(cur, ibcgov.NewSetDenomRequest(cross(cur), a, token, "mint", 4_000, 10_000, 10, 1, 0, 0, 4_000, "", 0)))
+	execute(cur, govern(cur, ibcgov.NewSetDenomRequest(cross(cur), a, token, "mint", 4_000, 10_000, 10, 1, 0, 0, 4_000, "")))
 	voucher := ics20.NewDenom(token, ics20.NewHop("transfer", a)).IBCDenom()
 	// A key of the namespace before any voucher exists.
 	next := transfer.GRC20Alias(transfer.PkgPath) + ".IBC-1"

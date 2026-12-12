@@ -81,8 +81,8 @@ func CheckCommitment(stored, value []byte) error {
 
 // AccountStorageRoot is the storage root of the account at address in the
 // state with root stateRoot, as eth_getProof's accountProof establishes.
-func AccountStorageRoot(stateRoot, address []byte, proof [][]byte) ([]byte, error) {
-	return accountStorageRoot(stateRoot, address, proof)
+func AccountStorageRoot(stateRoot, addr []byte, proof [][]byte) ([]byte, error) {
+	return accountStorageRoot(stateRoot, addr, proof)
 }
 
 // StorageReader reads slots of one storage trie from a pool of proof nodes:

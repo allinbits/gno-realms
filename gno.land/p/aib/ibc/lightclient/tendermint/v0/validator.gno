@@ -79,9 +79,9 @@ func votingPowerThreshold(vals *ValidatorSet, numerator, denominator uint64) (in
 
 // GetByAddress returns an index of the validator with address and validator
 // itself (copy) if found. Otherwise, -1 and nil are returned.
-func (vals *ValidatorSet) GetByAddress(address []byte) (index int32, val *Validator) {
+func (vals *ValidatorSet) GetByAddress(addr []byte) (index int32, val *Validator) {
 	for idx, val := range vals.Validators {
-		if bytes.Equal(val.Address, address) {
+		if bytes.Equal(val.Address, addr) {
 			return int32(idx), val
 		}
 	}

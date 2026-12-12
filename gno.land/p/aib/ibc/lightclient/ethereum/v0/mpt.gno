@@ -165,8 +165,8 @@ func nibblesEqual(a, b []byte) bool {
 
 // verifyAccountStorageRoot returns the storage root of the account at
 // address in the state trie with root stateRoot.
-func accountStorageRoot(stateRoot, address []byte, proof [][]byte) ([]byte, error) {
-	v, found, err := mptGet(stateRoot, address, proof)
+func accountStorageRoot(stateRoot, addr []byte, proof [][]byte) ([]byte, error) {
+	v, found, err := mptGet(stateRoot, addr, proof)
 	if err != nil {
 		return nil, err
 	}
