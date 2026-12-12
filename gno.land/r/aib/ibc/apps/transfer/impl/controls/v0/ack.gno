@@ -66,7 +66,7 @@ func (l *routes) OnAcknowledgementPacket(_ int, rlm realm, sourceClient, destina
 		transfer.AttributeKeyAmount, strconv.FormatInt(rec.Amount, 10),
 		transfer.AttributeKeyAck, string(acknowledgement),
 	}
-	transfer.EmitPacket(0, rlm, attrs...)
+	transfer.EmitPacket(0, rlm, append(attrs, unitAttrs(rt, rec.Denom, rec.Amount)...)...)
 	if ack.Success() {
 		transfer.EmitPacket(0, rlm, transfer.AttributeKeyAckSuccess, string(ack.Response.Result))
 	} else {
@@ -84,7 +84,7 @@ func (l *routes) OnTimeoutPacket(_ int, rlm realm, sourceClient, destinationClie
 		return err
 	}
 	l.settle(0, rlm, rt, rec, controls.OutcomeTimeout)
-	transfer.EmitTimeout(0, rlm, string(rec.Sender), rec.Denom, strconv.FormatInt(rec.Amount, 10), "")
+	transfer.EmitTimeout(0, rlm, string(rec.Sender), rec.Denom, strconv.FormatInt(rec.Amount, 10), "", unitAttrs(rt, rec.Denom, rec.Amount)...)
 	return nil
 }
 

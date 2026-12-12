@@ -4,6 +4,7 @@ import (
 	"chain"
 	"chain/runtime/unsafe"
 	"math"
+	"strconv"
 	"strings"
 
 	"gno.land/p/aib/encoding/ethaddr/v0"
@@ -283,7 +284,8 @@ func (l *routes) OnSendPacket(_ int, rlm realm, sourceClient, destinationClient 
 		if err := l.store.BurnVoucher(0, rlm, internal, address(data.Sender), units); err != nil {
 			return ufmt.Errorf("burn voucher %s error: %v", internal, err)
 		}
-		transfer.EmitTransfer(0, rlm, data.Sender, data.Receiver, token.Denom.Path(), token.Amount, data.Memo)
+		transfer.EmitTransfer(0, rlm, data.Sender, data.Receiver, token.Denom.Path(), strconv.FormatInt(units, 10), data.Memo,
+			unitAttrs(rt, internal, units)...)
 		return nil
 	}
 	coin, err := token.ToCoin()
@@ -313,6 +315,7 @@ func (l *routes) OnSendPacket(_ int, rlm realm, sourceClient, destinationClient 
 		}
 		l.store.AddEscrow(0, rlm, rt.Key, coin)
 	}
-	transfer.EmitTransfer(0, rlm, data.Sender, data.Receiver, token.Denom.Path(), token.Amount, data.Memo)
+	transfer.EmitTransfer(0, rlm, data.Sender, data.Receiver, token.Denom.Path(), token.Amount, data.Memo,
+		transfer.AttributeKeyShift, "0", transfer.AttributeKeyWireAmount, token.Amount)
 	return nil
 }

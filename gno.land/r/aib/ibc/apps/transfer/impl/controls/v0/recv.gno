@@ -55,6 +55,8 @@ func (l *routes) OnRecvPacket(_ int, rlm realm, sourceClient, destinationClient 
 		token  ics20.Token
 		ackErr error
 		swept  bool
+		units  string // the amount in the denom's units, once read
+		shift  string // the denom's shift, once known
 	)
 	refuse := func(err error) types.RecvPacketResult {
 		ackErr = err
@@ -63,10 +65,12 @@ func (l *routes) OnRecvPacket(_ int, rlm realm, sourceClient, destinationClient 
 			transfer.AttributeKeySender, data.Sender,
 			transfer.AttributeKeyReceiver, data.Receiver,
 			transfer.AttributeKeyDenom, token.Denom.Path(),
-			transfer.AttributeKeyAmount, token.Amount,
+			transfer.AttributeKeyAmount, units,
 			transfer.AttributeKeyMemo, data.Memo,
 			transfer.AttributeKeyAckSuccess, strconv.FormatBool(ack.Success()),
 			transfer.AttributeKeyAckError, ackErr.Error(),
+			transfer.AttributeKeyShift, shift,
+			transfer.AttributeKeyWireAmount, token.Amount,
 		)
 		return types.RecvPacketResult{Status: types.PacketStatus_Failure}
 	}
@@ -113,10 +117,12 @@ func (l *routes) OnRecvPacket(_ int, rlm realm, sourceClient, destinationClient 
 	// whole number of units, or more than 2^63 - 1 of them, or above the
 	// route's bound, is refused, so Ethereum refunds it whole (ADR pr6375
 	// §5.5).
+	shift = strconv.Itoa(acc.Config.Shift)
 	amount, err := controls.ToUnits(token.Amount, acc.Config.Shift)
 	if err != nil {
 		return refuse(err)
 	}
+	units = strconv.FormatInt(amount, 10)
 	if err := rt.CheckCredit(accDenom, amount); err != nil {
 		return refuse(err)
 	}
@@ -146,9 +152,11 @@ func (l *routes) OnRecvPacket(_ int, rlm realm, sourceClient, destinationClient 
 		transfer.AttributeKeySender, data.Sender,
 		transfer.AttributeKeyReceiver, data.Receiver,
 		transfer.AttributeKeyDenom, token.Denom.Path(),
-		transfer.AttributeKeyAmount, token.Amount,
+		transfer.AttributeKeyAmount, units,
 		transfer.AttributeKeyMemo, data.Memo,
 		transfer.AttributeKeyAckSuccess, strconv.FormatBool(ack.Success()),
+		transfer.AttributeKeyShift, shift,
+		transfer.AttributeKeyWireAmount, token.Amount,
 	)
 	transfer.EmitRoute(0, rlm, "credit", "route", rt.Key, "packet", key, "denom", accDenom,
 		"receiver", string(receiver), "amount", strconv.FormatInt(amount, 10), "booked", booked)
