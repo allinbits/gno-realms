@@ -868,16 +868,10 @@ func (rt *Route) UnrecoveredDenoms() int {
 	return n
 }
 
-func (rt *Route) UnresolvedDenoms() int {
-	n := 0
-	rt.denoms.Iterate("", "", func(_ string, v any) bool {
-		if v.(*Denom).Totals.Unresolved() > 0 {
-			n++
-		}
-		return false
-	})
-	return n
-}
+// UnresolvedDenoms is the maintained count, in constant work: the
+// reopening paths read it. UnrecoveredDenoms walks the denoms and is for
+// renders, which walk them anyway.
+func (rt *Route) UnresolvedDenoms() int { return int(rt.unresolvedDenoms) }
 
 // DayCap is the denom's day cap: max(CapFloor, lock/10) for an unescrowed
 // denom, CapFloor for a minted one.

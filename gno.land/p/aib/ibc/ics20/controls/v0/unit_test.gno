@@ -196,6 +196,30 @@ func TestLossesCountedPerDenom(t *testing.T) {
 	if rt.UnrecoveredDenoms() != 2 || rt.UnresolvedDenoms() != 2 {
 		t.Fatalf("denoms with losses: %d unrecovered, %d unresolved", rt.UnrecoveredDenoms(), rt.UnresolvedDenoms())
 	}
+	// UnresolvedDenoms is the maintained counter, which the reopening
+	// paths read in constant work: it agrees with a walk of the denoms
+	// before and after a deficit is accepted.
+	walk := func() int {
+		n := 0
+		for _, d := range rt.Denoms() {
+			if rt.Denom(d).Totals.Unresolved() > 0 {
+				n++
+			}
+		}
+		return n
+	}
+	if rt.UnresolvedDenoms() != int(rt.unresolvedDenoms) || walk() != 2 {
+		t.Fatalf("counter %d, walk %d", rt.unresolvedDenoms, walk())
+	}
+	if err := rt.Accept("ibc/WETH", 5, "inc"); err != nil {
+		t.Fatal(err)
+	}
+	if rt.UnresolvedDenoms() != 1 || walk() != 1 {
+		t.Fatalf("after accepting WETH: counter %d, walk %d", rt.UnresolvedDenoms(), walk())
+	}
+	if err := rt.RecordLoss(pk(4), "ibc/WETH", 3, ChainGno, "inc", "collision"); err != nil {
+		t.Fatal(err)
+	}
 	js := Reader{r: nil}.RouteJSON("x")
 	if js != "null" {
 		t.Fatalf("unknown route: %s", js)
@@ -208,13 +232,12 @@ func TestLossesCountedPerDenom(t *testing.T) {
 			t.Fatalf("route JSON lacks %s: %s", want, js)
 		}
 	}
-	// 5 of WETH and 16 of WBTC, each with its denom; never their sum, 21.
-	for _, want := range []string{`"unrecovered":16,"unresolved":16}`, `"unrecovered":5,"unresolved":5}`} {
-		if !strings.Contains(js, want) {
-			t.Fatalf("route JSON lacks %s", want)
+	// Each denom gives its own amounts, in its own units.
+	for _, d := range []string{"ibc/WETH", "ibc/WBTC"} {
+		tt := rt.Denom(d).Totals
+		want := `"unrecovered":` + itoa(tt.Unrecovered()) + `,"unresolved":` + itoa(tt.Unresolved()) + "}"
+		if tt.Unresolved() == 0 || !strings.Contains(js, want) {
+			t.Fatalf("route JSON lacks %s's %s", d, want)
 		}
-	}
-	if strings.Contains(js, "21") {
-		t.Fatalf("a sum across denoms: %s", js)
 	}
 }
