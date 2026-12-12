@@ -233,6 +233,8 @@ func main(cur realm) {
 	println("bob's vouchers:", transfer.VoucherBalanceOf(voucher, bob), "collector's:", transfer.VoucherBalanceOf(voucher, collector))
 	println(transfer.Render("voucher/" + voucher))
 	println(transfer.Render("vouchers"))
+	println(transfer.Render("voucher/" + voucher + "/balance/" + bob.String()))
+	println("home shows the shift:", strings.Contains(transfer.Render(""), "(shift 12)"))
 	println(transfer.Render("routes/" + route + "/claims"))
 
 	// A return of 0.5 WETH: 500000 units burnt, 5e17 wei on the wire, the
@@ -1179,6 +1181,8 @@ func main(cur realm) {
 // bob's vouchers: 1499000 collector's: 1000
 // {"denom":"ibc/2495500BDD01666856D26EE034DB2F940FD4DA91239F4D5C7AE1E9D07538CFFE","grc20reg_key":"gno.land/r/aib/ibc/apps/transfer.IBC-1","name":"0x457df1a9866af7b6a78eeba9291fc3e58b4d864b","symbol":"IBC-1","decimals":6,"total_supply":1500000,"shift":12}
 // {"items":[{"denom":"ibc/2495500BDD01666856D26EE034DB2F940FD4DA91239F4D5C7AE1E9D07538CFFE","grc20reg_key":"gno.land/r/aib/ibc/apps/transfer.IBC-1","name":"0x457df1a9866af7b6a78eeba9291fc3e58b4d864b","symbol":"IBC-1","decimals":6,"total_supply":1500000,"shift":12}],"page":1,"total":1}
+// {"denom":"ibc/2495500BDD01666856D26EE034DB2F940FD4DA91239F4D5C7AE1E9D07538CFFE","address":"g1vfhkyh6lta047h6lta047h6lta047h6l03vdhu","balance":1499000,"shift":12}
+// home shows the shift: true
 // {"entries":[{"key":"ethereum-1/00000000000000000001","denom":"ibc/2495500BDD01666856D26EE034DB2F940FD4DA91239F4D5C7AE1E9D07538CFFE","shift":12,"to":"g1vfhkyh6lta047h6lta047h6lta047h6l03vdhu","amount":1500000,"paid":1500000,"reduced":0,"fee":1000,"state":"done","by":"packet","at":1236987094,"height":123,"seq":1}],"next":""}
 // return: wire amount 500000000000000000 record 500000 bob's vouchers: 999000
 // send record's shift: true

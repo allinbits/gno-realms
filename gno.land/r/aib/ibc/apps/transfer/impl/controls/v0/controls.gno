@@ -169,11 +169,13 @@ func isZero(b []byte) bool {
 // pr6375 §5.4 kind 13); anyone may.
 func (l *routes) ContinueReopen(_ int, rlm realm, route string) bool {
 	rt := l.routeFor(0, rlm, route)
-	accepted, done, err := rt.ContinueReopen()
+	_, done, err := rt.ContinueReopen()
 	if err != nil {
 		panic(err)
 	}
-	transfer.EmitRoute(0, rlm, "reopen", "route", rt.Key, "accepted", strconv.FormatInt(accepted, 10), "open", strconv.FormatBool(done))
+	// The deficits accepted are each denom's, in its units (its Totals): the
+	// event says how many denoms still wait, not a sum over them.
+	transfer.EmitRoute(0, rlm, "reopen", "route", rt.Key, "unresolved_denoms", strconv.Itoa(rt.UnresolvedDenoms()), "open", strconv.FormatBool(done))
 	return done
 }
 
@@ -397,10 +399,9 @@ func (l *routes) GovApply(_ int, rlm realm, op string, params []byte) string {
 			note = "parked " + strconv.Itoa(len(parked)) + " refunds"
 		}
 	case controls.OpReopen:
-		var accepted int64
 		var done bool
-		accepted, done, err = rt.Reopen()
-		note = "accepted deficit " + strconv.FormatInt(accepted, 10)
+		_, done, err = rt.Reopen()
+		note = "deficits accepted; " + strconv.Itoa(rt.UnresolvedDenoms()) + " denoms unresolved"
 		if !done {
 			note += "; continue with transfer.ContinueReopen"
 		}

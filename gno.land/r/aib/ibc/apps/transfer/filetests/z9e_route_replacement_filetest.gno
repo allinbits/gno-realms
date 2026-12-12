@@ -260,7 +260,7 @@ func main(cur realm) {
 	restore := govern(cur, ibcgov.NewRestoreRequest(cross(cur), route, controls.PacketKey(route, 2)))
 	execute(cur, restore)
 	println("restore:", decided(restore))
-	println("unresolved:", controlsView().Unresolved(route))
+	println("unresolved denoms:", controlsView().UnresolvedDenoms(route))
 
 	// The reopening records the loss as an accepted deficit.
 	reopen := govern(cur, ibcgov.NewReopenRouteRequest(cross(cur), route))
@@ -311,7 +311,7 @@ func main(cur realm) {
 // send 1 settled as 3
 // settle again: spent - spent: controls: item 0: send ethereum-1/00000000000000000001 is settled already
 // restore: applied - restore
-// unresolved: 20
+// unresolved denoms: 1
 // reopen: applied - reopen | closed: false | accepted 20 unrecovered 20
 // send back after the reopening: send back](/r/aib/main$help&func=Transfer&amount=&clientID=ethereum-2&denom=ibc%2F2495500BDD01666856D26EE034DB2F940FD4DA91239F4D5C7AE1E9D07538CFFE&memo=&receiver=&timeoutTimestamp=1243060304) via `ethereum-2`
 // {"denom":"ugnot","amount":2000,"clients":[{"client":"ethereum-1","amount":2000}]}

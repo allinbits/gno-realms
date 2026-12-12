@@ -210,18 +210,20 @@ func (rd Reader) Voidable(route, key string, forged bool) bool {
 	return false
 }
 
-// Unrecovered is a route's economic open loss total.
-func (rd Reader) Unrecovered(route string) int64 {
+// UnrecoveredDenoms is the number of a route's denoms with an open loss
+// (Route.UnrecoveredDenoms); Totals gives each denom's amount.
+func (rd Reader) UnrecoveredDenoms(route string) int {
 	if rt := rd.route(route); rt != nil {
-		return rt.Unrecovered()
+		return rt.UnrecoveredDenoms()
 	}
 	return 0
 }
 
-// Unresolved is a route's loss total still waiting for a restoring decision.
-func (rd Reader) Unresolved(route string) int64 {
+// UnresolvedDenoms is the number of a route's denoms with a loss still
+// waiting for a restoring decision.
+func (rd Reader) UnresolvedDenoms(route string) int {
 	if rt := rd.route(route); rt != nil {
-		return rt.Unresolved()
+		return rt.UnresolvedDenoms()
 	}
 	return 0
 }
@@ -305,7 +307,7 @@ func (rd Reader) RouteJSON(route string) string {
 	var b strings.Builder
 	b.WriteString("{\"route\":" + q(rt.Key) + ",\"client\":" + q(rt.Client) + ",\"replaced\":" + strList(rt.Replaced) +
 		",\"enrolled\":" + itoa(rt.Enrolled) + ",\"activated\":" + itoa(rt.Activated) + ",\"closed\":" + strconv.FormatBool(rt.IsClosed()) + ",\"loss_closed\":" + strconv.FormatBool(rt.LossClosed()) + ",\"fee_collector\":" + q(string(rt.FeeCollector)) +
-		",\"refused_recipients\":" + strList(rt.Refused()) + ",\"protected_recipients\":" + strList(rt.Protected()) + ",\"unrecovered\":" + itoa(rt.Unrecovered()) + ",\"unresolved\":" + itoa(rt.Unresolved()) + ",\"denoms\":[")
+		",\"refused_recipients\":" + strList(rt.Refused()) + ",\"protected_recipients\":" + strList(rt.Protected()) + ",\"unrecovered_denoms\":" + itoa(int64(rt.UnrecoveredDenoms())) + ",\"unresolved_denoms\":" + itoa(int64(rt.UnresolvedDenoms())) + ",\"denoms\":[")
 	for i, name := range rt.Denoms() {
 		if i > 0 {
 			b.WriteString(",")

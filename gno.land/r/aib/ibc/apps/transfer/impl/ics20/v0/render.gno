@@ -119,6 +119,11 @@ func (rd *Renderer) Home(w *mux.ResponseWriter, r *mux.Request) {
 			grc20link := ""
 			if token := rd.store.VoucherToken(ibcDenom); token != nil {
 				supply = ufmt.Sprintf("[%d](/r/aib/ibc/apps/transfer:voucher/%s)", token.TotalSupply(), ibcDenom)
+				if rd.shift != nil {
+					if k, ok := rd.shift(ibcDenom); ok {
+						supply += ufmt.Sprintf(" (shift %d)", k)
+					}
+				}
 				key := GRC20RegKey(ibcDenom)
 				// Shorten the hash suffix: "gno.land/r/.../transfer.CAEF9C..." → keep prefix + first 4 … last 4 of hash
 				dotIdx := strings.LastIndex(key, ".")
@@ -311,11 +316,17 @@ func (rd *Renderer) VoucherBalance(w *mux.ResponseWriter, r *mux.Request) {
 		return
 	}
 	balance := token.BalanceOf(address(addr))
-	RenderNode(w, json.ObjectNode("", map[string]*json.Node{
+	fields := map[string]*json.Node{
 		"denom":   json.StringNode("", ibcDenom),
 		"address": json.StringNode("", addr),
 		"balance": json.NumberNode("", float64(balance)),
-	}))
+	}
+	if rd.shift != nil {
+		if k, ok := rd.shift(ibcDenom); ok {
+			fields["shift"] = json.NumberNode("", float64(k))
+		}
+	}
+	RenderNode(w, json.ObjectNode("", fields))
 }
 
 // DenomsByClientOrder returns the first limit stored voucher denoms (in b+tree

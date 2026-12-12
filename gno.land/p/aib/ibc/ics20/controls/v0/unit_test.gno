@@ -170,3 +170,51 @@ func TestUnitCodec(t *testing.T) {
 		}
 	}
 }
+
+// A route's losses are counted per denom, never summed across denoms of
+// different units: the route JSON gives the number of denoms with an open
+// or unresolved loss, and each denom its own amounts and shift.
+func TestLossesCountedPerDenom(t *testing.T) {
+	_, rt := newRoute(t)
+	m := mintCfg()
+	m.Decimals, m.Shift = 6, 12
+	if err := rt.SetDenom("ibc/WBTC", m, t0, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	if rt.UnrecoveredDenoms() != 0 || rt.UnresolvedDenoms() != 0 {
+		t.Fatal("losses before any")
+	}
+	if err := rt.RecordLoss(pk(1), "ibc/WETH", 5, ChainGno, "inc", "collision"); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.RecordLoss(pk(2), "ibc/WBTC", 7, ChainGno, "inc", "collision"); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.RecordLoss(pk(3), "ibc/WBTC", 9, ChainGno, "inc", "collision"); err != nil {
+		t.Fatal(err)
+	}
+	if rt.UnrecoveredDenoms() != 2 || rt.UnresolvedDenoms() != 2 {
+		t.Fatalf("denoms with losses: %d unrecovered, %d unresolved", rt.UnrecoveredDenoms(), rt.UnresolvedDenoms())
+	}
+	js := Reader{r: nil}.RouteJSON("x")
+	if js != "null" {
+		t.Fatalf("unknown route: %s", js)
+	}
+	reg := NewRegistry()
+	reg.routes.Set(rt.Key, rt)
+	js = reg.ReadOnly().(Reader).RouteJSON(rt.Key)
+	for _, want := range []string{`"unrecovered_denoms":2,"unresolved_denoms":2,`, `"decimals":6,"shift":12,`} {
+		if !strings.Contains(js, want) {
+			t.Fatalf("route JSON lacks %s: %s", want, js)
+		}
+	}
+	// 5 of WETH and 16 of WBTC, each with its denom; never their sum, 21.
+	for _, want := range []string{`"unrecovered":16,"unresolved":16}`, `"unrecovered":5,"unresolved":5}`} {
+		if !strings.Contains(js, want) {
+			t.Fatalf("route JSON lacks %s", want)
+		}
+	}
+	if strings.Contains(js, "21") {
+		t.Fatalf("a sum across denoms: %s", js)
+	}
+}

@@ -852,6 +852,33 @@ func (rt *Route) Unresolved() int64 {
 	return u
 }
 
+// UnrecoveredDenoms and UnresolvedDenoms count the route's denoms with an
+// open loss, and with one still waiting for a restoring decision: what a
+// render or event says of the route as a whole, since a sum over denoms of
+// different units means nothing (ADR pr6375 §5.5). The amounts are each
+// denom's, in its units.
+func (rt *Route) UnrecoveredDenoms() int {
+	n := 0
+	rt.denoms.Iterate("", "", func(_ string, v any) bool {
+		if v.(*Denom).Totals.Unrecovered() > 0 {
+			n++
+		}
+		return false
+	})
+	return n
+}
+
+func (rt *Route) UnresolvedDenoms() int {
+	n := 0
+	rt.denoms.Iterate("", "", func(_ string, v any) bool {
+		if v.(*Denom).Totals.Unresolved() > 0 {
+			n++
+		}
+		return false
+	})
+	return n
+}
+
 // DayCap is the denom's day cap: max(CapFloor, lock/10) for an unescrowed
 // denom, CapFloor for a minted one.
 func (d *Denom) DayCap(lock int64) int64 {
