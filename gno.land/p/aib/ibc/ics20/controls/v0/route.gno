@@ -738,7 +738,7 @@ type queue struct {
 // with outstanding, the vouchers of it already in circulation (minted before
 // the route was controlled), counted against its supply cap from the start;
 // outstanding is ignored otherwise. The cap floor never goes below the one the
-// denom was enabled with, and a denom never changes accounting.
+// denom was enabled with, and a denom never changes accounting or unit.
 func (rt *Route) SetDenom(name string, c DenomConfig, now, epoch, outstanding int64) error {
 	if err := rt.checkSetDenom(name, c, outstanding); err != nil {
 		return err
@@ -773,6 +773,9 @@ func (rt *Route) checkSetDenom(name string, c DenomConfig, outstanding int64) er
 	if d := rt.Denom(name); d != nil {
 		if c.Kind != d.Config.Kind {
 			return errors.New("controls: a denom never changes accounting")
+		}
+		if c.Decimals != d.Config.Decimals || c.Shift != d.Config.Shift {
+			return ufmt.Errorf("controls: a denom's unit is fixed by its first configuration (decimals %d, shift %d)", d.Config.Decimals, d.Config.Shift)
 		}
 		if c.CapFloor < d.LaunchCapFloor {
 			return ufmt.Errorf("controls: the cap floor (%d) cannot go below its launch value (%d)", c.CapFloor, d.LaunchCapFloor)

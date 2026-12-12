@@ -434,14 +434,15 @@ func denomText(denom string, c controls.DenomConfig) string {
 	}
 	return denom + " kind=" + c.Kind + " capFloor=" + itoa(c.CapFloor) + " supplyCap=" + itoa(c.SupplyCap) +
 		" fee=" + itoa(c.Fee) + " feeFloor=" + itoa(c.FeeFloor) + " sendMax=" + itoa(c.SendMax) + " sendMin=" + itoa(c.SendMin) +
-		" refundCap=" + itoa(c.RefundCap) + " remoteToken=" + remote
+		" refundCap=" + itoa(c.RefundCap) + " remoteToken=" + remote +
+		" decimals=" + itoa(int64(c.Decimals)) + " shift=" + itoa(int64(c.Shift))
 }
 
 // denomConfig checks a denom's configuration as NewSetDenomRequest takes it
 // and returns the accounting denom (a minted denom named by its token's
 // Ethereum address becomes its voucher's IBC denom on route) and the
 // configuration.
-func denomConfig(route, denom, kind string, capFloor, supplyCap, fee, feeFloor, sendMax, sendMin, refundCap int64, remoteToken string) (string, controls.DenomConfig) {
+func denomConfig(route, denom, kind string, capFloor, supplyCap, fee, feeFloor, sendMax, sendMin, refundCap int64, remoteToken string, decimals, shift int) (string, controls.DenomConfig) {
 	if !isDenom(denom) {
 		panic("ibcgov: not a denom: " + denom)
 	}
@@ -474,7 +475,7 @@ func denomConfig(route, denom, kind string, capFloor, supplyCap, fee, feeFloor, 
 		remote = a.Lower()
 	}
 	c := controls.DenomConfig{Kind: kind, CapFloor: capFloor, SupplyCap: supplyCap, Fee: fee, FeeFloor: feeFloor,
-		SendMax: sendMax, SendMin: sendMin, RefundCap: refundCap, Remote: remote}
+		SendMax: sendMax, SendMin: sendMin, RefundCap: refundCap, Remote: remote, Decimals: decimals, Shift: shift}
 	if err := c.Validate(); err != nil {
 		panic("ibcgov: " + err.Error())
 	}
@@ -510,17 +511,27 @@ func checkForeignDenom(route, denom, kind string) string {
 // cap (mint); supplyCap the voucher supply cap (mint, else 0); fee and its
 // floor; sendMax and sendMin (unescrow, else 0); refundCap the refund meter's
 // day cap; remoteToken (unescrow, else "") the token's GnoVoucher on Ethereum,
-// which sends may never name as their receiver. Amounts are base units of the
-// denom. A minted denom named by its address is configured under its computed
-// voucher denom, ibc/<sha256("transfer/<route>/<lower-case address>")>, the
-// denom this chain keys the token's vouchers by.
+// which sends may never name as their receiver; decimals and shift (mint,
+// else 0) the denom's unit (ADR pr6375 §5.5): its voucher's decimals, and the
+// number of low-order digits of a packet amount this chain does not keep, so
+// one voucher base unit is 10^shift base units of the token. Every amount is
+// in those units. The unit is fixed by the denom's first configuration: a
+// later request naming another is refused. A minted denom named by its
+// address is configured under its computed voucher denom,
+// ibc/<sha256("transfer/<route>/<lower-case address>")>, the denom this chain
+// keys the token's vouchers by.
 // A change that only tightens applies at once; a new denom or any loosening
 // waits 7 days.
-func NewSetDenomRequest(cur realm, route, denom, kind string, capFloor, supplyCap, fee, feeFloor, sendMax, sendMin, refundCap int64, remoteToken string) Request {
+func NewSetDenomRequest(cur realm, route, denom, kind string, capFloor, supplyCap, fee, feeFloor, sendMax, sendMin, refundCap int64, remoteToken string, decimals, shift int) Request {
 	route = mustRoute(route)
-	denom, c := denomConfig(route, denom, kind, capFloor, supplyCap, fee, feeFloor, sendMax, sendMin, refundCap, remoteToken)
-	if old, ok := view().DenomConfig(route, denom); ok && old.Kind != kind {
-		panic("ibcgov: a denom never changes accounting")
+	denom, c := denomConfig(route, denom, kind, capFloor, supplyCap, fee, feeFloor, sendMax, sendMin, refundCap, remoteToken, decimals, shift)
+	if old, ok := view().DenomConfig(route, denom); ok {
+		if old.Kind != kind {
+			panic("ibcgov: a denom never changes accounting")
+		}
+		if old.Decimals != decimals || old.Shift != shift {
+			panic("ibcgov: a denom's unit is fixed by its first configuration: decimals " + itoa(int64(old.Decimals)) + ", shift " + itoa(int64(old.Shift)))
+		}
 	}
 	// At once or queued is decided against the configuration when the
 	// decision is recorded: another decision may have changed it since the

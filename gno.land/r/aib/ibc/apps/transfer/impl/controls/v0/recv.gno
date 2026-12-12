@@ -30,14 +30,15 @@ func receivedDenom(rt *controls.Route, sourceClient string, payload types.Payloa
 	return denom, denom.IBCDenom(), controls.KindMint
 }
 
-// ensureVoucher records a minted denom's trace and creates its voucher, so a
-// claim of it can be minted: before a receive books a credit of the denom.
-func (l *routes) ensureVoucher(_ int, rlm realm, denom ics20.Denom, accDenom string) {
+// ensureVoucher records a minted denom's trace and creates its voucher with
+// the configured decimals, so a claim of it can be minted: before a receive
+// books a credit of the denom.
+func (l *routes) ensureVoucher(_ int, rlm realm, denom ics20.Denom, accDenom string, decimals int) {
 	if !l.store.HasDenom(accDenom) {
 		l.store.SetDenom(0, rlm, denom)
 	}
 	transfer.EmitDenom(0, rlm, denom.HashHex(), string(denom.MarshalJSON()))
-	l.store.GetOrCreateVoucher(0, rlm, denom.Base, accDenom)
+	l.store.GetOrCreateVoucher(0, rlm, denom.Base, accDenom, decimals)
 }
 
 // OnRecvPacket, on a route, books the transfer as a claim keyed by the packet (or a sweep entry) in
@@ -99,14 +100,22 @@ func (l *routes) OnRecvPacket(_ int, rlm realm, sourceClient, destinationClient 
 	} else if transfer.IsBlocked(receiver) {
 		return refuse(ufmt.Errorf("receiver %s is blocked", data.Receiver))
 	}
-	amount, err := token.AmountInt64()
+	denom, accDenom, kind := receivedDenom(rt, sourceClient, payload, token)
+	acc := rt.Denom(accDenom)
+	if acc == nil {
+		return refuse(rt.CheckCredit(accDenom, 1)) // not enabled
+	}
+	if acc.Config.Kind != kind {
+		return refuse(ufmt.Errorf("denom %s is accounted as %s on route %s", accDenom, acc.Config.Kind, rt.Key))
+	}
+	// The packet carries the token's base units; the denom is booked in its
+	// units of 10^Shift (0 for an unescrowed denom): an amount that is not a
+	// whole number of units, or more than 2^63 - 1 of them, or above the
+	// route's bound, is refused, so Ethereum refunds it whole (ADR pr6375
+	// §5.5).
+	amount, err := controls.ToUnits(token.Amount, acc.Config.Shift)
 	if err != nil {
 		return refuse(err)
-	}
-
-	denom, accDenom, kind := receivedDenom(rt, sourceClient, payload, token)
-	if acc := rt.Denom(accDenom); acc != nil && acc.Config.Kind != kind {
-		return refuse(ufmt.Errorf("denom %s is accounted as %s on route %s", accDenom, acc.Config.Kind, rt.Key))
 	}
 	if err := rt.CheckCredit(accDenom, amount); err != nil {
 		return refuse(err)
@@ -114,7 +123,7 @@ func (l *routes) OnRecvPacket(_ int, rlm realm, sourceClient, destinationClient 
 
 	// No refusal from here: book the credit.
 	if kind == controls.KindMint {
-		l.ensureVoucher(0, rlm, denom, accDenom)
+		l.ensureVoucher(0, rlm, denom, accDenom, acc.Config.Decimals)
 	}
 	if reason == "" && isBridgeRealm(receiver) {
 		reason = "bridge realm"

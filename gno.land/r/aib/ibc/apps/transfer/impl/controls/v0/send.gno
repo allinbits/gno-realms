@@ -95,6 +95,7 @@ func (l *routes) Transfer(_ int, rlm realm, sent []chain.Coin, clientID, receive
 		accDenom  string // the accounting denom of the send record
 		kind      string
 		fee       int64
+		shift     int // the denom's shift: the packet carries amount·10^shift (ADR pr6375 §5.5)
 	)
 	switch {
 	case strings.HasPrefix(denom, "ibc/"):
@@ -129,7 +130,7 @@ func (l *routes) Transfer(_ int, rlm realm, sent []chain.Coin, clientID, receive
 		checkRecipient(rt, receiver, strings.ToLower(d.Base))
 		wireDenom = toWire(d, rt).Path()
 		l.store.SetPendingVoucherSend(0, rlm, sender.String(), clientID, wireDenom, amount)
-		accDenom, kind = denom, controls.KindMint
+		accDenom, kind, shift = denom, controls.KindMint, acc.Config.Shift
 	case grc20reg.Get(denom) != nil:
 		if len(sent) > 0 {
 			panic("GRC20 transfer must not include native coins")
@@ -181,7 +182,11 @@ func (l *routes) Transfer(_ int, rlm realm, sent []chain.Coin, clientID, receive
 		wireDenom, accDenom, kind = denom, denom, controls.KindUnescrow
 	}
 
-	data := ics20.NewFungibleTokenPacketData(wireDenom, ufmt.Sprintf("%d", amount), sender.String(), receiver, memo)
+	wireAmount, err := controls.ToWire(amount, shift)
+	if err != nil {
+		panic(err)
+	}
+	data := ics20.NewFungibleTokenPacketData(wireDenom, wireAmount, sender.String(), receiver, memo)
 	value, err := abi.Marshal(data)
 	if err != nil {
 		panic(err)
@@ -256,23 +261,36 @@ func (l *routes) OnSendPacket(_ int, rlm realm, sourceClient, destinationClient 
 	if err := ics20impl.ValidateBaseDenomNoSlash(token); err != nil {
 		return err
 	}
+	if token.Denom.HasPrefix(payload.SourcePort, sourceClient) {
+		// A voucher return carries the token's base units: read them back
+		// in the denom's units, as Transfer wrote them (ADR pr6375 §5.5).
+		expected, ok := l.store.ConsumePendingVoucherSend(0, rlm)
+		if !ok {
+			return ufmt.Errorf("voucher packet must be initiated through transfer.Transfer")
+		}
+		internal := toInternal(token.Denom, rt).IBCDenom()
+		acc := rt.Denom(internal)
+		if acc == nil {
+			return ufmt.Errorf("denom %s is not enabled on route %s", internal, rt.Key)
+		}
+		units, err := controls.ToUnits(token.Amount, acc.Config.Shift)
+		if err != nil {
+			return ufmt.Errorf("voucher packet %v", err)
+		}
+		if err := ics20impl.ValidatePendingSend(expected, data.Sender, sourceClient, token.Denom.Path(), units); err != nil {
+			return ufmt.Errorf("voucher packet %v", err)
+		}
+		if err := l.store.BurnVoucher(0, rlm, internal, address(data.Sender), units); err != nil {
+			return ufmt.Errorf("burn voucher %s error: %v", internal, err)
+		}
+		transfer.EmitTransfer(0, rlm, data.Sender, data.Receiver, token.Denom.Path(), token.Amount, data.Memo)
+		return nil
+	}
 	coin, err := token.ToCoin()
 	if err != nil {
 		return ufmt.Errorf("token to coin error: %v", err)
 	}
 	switch {
-	case token.Denom.HasPrefix(payload.SourcePort, sourceClient):
-		expected, ok := l.store.ConsumePendingVoucherSend(0, rlm)
-		if !ok {
-			return ufmt.Errorf("voucher packet must be initiated through transfer.Transfer")
-		}
-		if err := ics20impl.ValidatePendingSend(expected, data.Sender, sourceClient, token.Denom.Path(), coin.Amount); err != nil {
-			return ufmt.Errorf("voucher packet %v", err)
-		}
-		internal := toInternal(token.Denom, rt).IBCDenom()
-		if err := l.store.BurnVoucher(0, rlm, internal, address(data.Sender), coin.Amount); err != nil {
-			return ufmt.Errorf("burn voucher %s error: %v", internal, err)
-		}
 	case transfer.IsGRC20Alias(token.Denom.Base):
 		expected, ok := l.store.ConsumePendingGRC20Send(0, rlm)
 		if !ok {

@@ -183,7 +183,7 @@ func TestReadOnlyViewsAndGates(cur realm, t *testing.T) {
 	uassert.PanicsContains(t, cur, "read-only tree", func() { view.Set("k", 1) })
 
 	// The voucher view hands out tokens, never the voucher entry with its ledger.
-	tok := store.GetOrCreateVoucher(0, cur, "uatom", d.IBCDenom())
+	tok := store.GetOrCreateVoucher(0, cur, "uatom", d.IBCDenom(), 0)
 	uassert.Equal(t, tok.GetSymbol(), store.Vouchers().Get(d.IBCDenom()).(*grc20.Token).GetSymbol())
 	uassert.Equal(t, 1, store.Vouchers().Size())
 
@@ -227,7 +227,7 @@ func TestVoucherNameBounded(cur realm, t *testing.T) {
 
 	name := func(base string) string {
 		d := ics20.NewDenom(base, ics20.NewHop(PortID, "07-tendermint-1")).IBCDenom()
-		return store.GetOrCreateVoucher(0, cur, base, d).GetName()
+		return store.GetOrCreateVoucher(0, cur, base, d, 0).GetName()
 	}
 	fits := strings.Repeat("a", grc20.MaxNameLen)
 	uassert.Equal(t, fits, name(fits))

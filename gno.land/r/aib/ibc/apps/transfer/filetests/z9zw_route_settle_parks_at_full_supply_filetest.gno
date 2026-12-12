@@ -174,7 +174,7 @@ func claimState(route string, seq uint64) string {
 // reopens.
 func main(cur realm) {
 	route := setupRoute(cur)
-	execute(cur, govern(cur, ibcgov.NewSetDenomRequest(cross(cur), route, weth, "mint", 4_000, 9_223_372_036_854_775_807, 10, 1, 0, 0, 4_000, "")))
+	execute(cur, govern(cur, ibcgov.NewSetDenomRequest(cross(cur), route, weth, "mint", 4_000, 9_223_372_036_854_775_807, 10, 1, 0, 0, 4_000, "", 0, 0)))
 	voucher := ics20.NewDenom(weth, ics20.NewHop("transfer", route)).IBCDenom()
 
 	// bob gets 1000 vouchers (an owed sweep entry paid by decision), and

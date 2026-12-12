@@ -44,6 +44,17 @@ type DenomConfig struct {
 	// since that contract could never move what it receives (§7.8). A minted
 	// denom's token is its base, refused the same way.
 	Remote string
+	// Decimals and Shift (KindMint only; 0 for KindUnescrow, whose token
+	// counts in int64 already) are the denom's unit (ADR pr6375 §5.5).
+	// Decimals is the decimals its voucher is created with on the first
+	// receive: an ICS20 packet carries no token metadata. Shift is the number
+	// of low-order decimal digits of a packet amount gno.land does not keep:
+	// one base unit of the voucher is 10^Shift base units of the token, whose
+	// own decimals are Decimals + Shift. Every other amount of the
+	// configuration, and every amount booked for the denom, is in units. Both
+	// are fixed by the denom's first configuration (Route.SetDenom).
+	Decimals int
+	Shift    int
 }
 
 // Validate checks a configuration on its own.
@@ -55,6 +66,9 @@ func (c DenomConfig) Validate() error {
 		}
 		if c.SupplyCap != 0 {
 			return errors.New("controls: an unescrowed denom has no supply cap")
+		}
+		if c.Decimals != 0 || c.Shift != 0 {
+			return errors.New("controls: an unescrowed denom's token is gno-native: it takes no decimals and no shift")
 		}
 		a, err := ethaddr.Parse(c.Remote)
 		if err != nil || a.IsZero() || a.Lower() != c.Remote {
@@ -69,6 +83,12 @@ func (c DenomConfig) Validate() error {
 		}
 		if c.Remote != "" {
 			return errors.New("controls: a minted denom's Ethereum token is its base")
+		}
+		if c.Decimals < 0 || c.Decimals > MaxDecimals {
+			return ufmt.Errorf("controls: a voucher has 0 to %d decimals, not %d", MaxDecimals, c.Decimals)
+		}
+		if c.Shift < 0 || c.Shift > MaxShift {
+			return ufmt.Errorf("controls: a shift is 0 to %d, not %d", MaxShift, c.Shift)
 		}
 	default:
 		return ufmt.Errorf("controls: unknown accounting %q", c.Kind)
