@@ -100,7 +100,8 @@ func (l *routes) settle(_ int, rlm realm, rt *controls.Route, rec controls.SendR
 		l.payOut(0, rlm, rt, rec.Denom, rec.Sender, pay)
 	}
 	transfer.EmitRoute(0, rlm, "settle", "route", rt.Key, "packet", rec.Key, "outcome", outcome,
-		"payment", rt.SendPayment(rec.Key), "refunded", strconv.FormatInt(pay, 10))
+		"payment", rt.SendPayment(rec.Key), "refunded", strconv.FormatInt(pay, 10), "denom", rec.Denom,
+		transfer.AttributeKeyShift, strconv.Itoa(rt.ShiftOf(rec.Denom)))
 }
 
 // payOut moves amount of denom to `to`: out of the route's escrow for a

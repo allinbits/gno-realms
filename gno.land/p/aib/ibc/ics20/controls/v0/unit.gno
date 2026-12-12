@@ -90,3 +90,12 @@ func wireAbove(a, b string) bool {
 	}
 	return a > b
 }
+
+// ShiftOf is the shift of denom on the route: its configured shift, 0 for a
+// denom not enabled (an unescrowed denom's is 0 too).
+func (rt *Route) ShiftOf(denom string) int {
+	if d := rt.Denom(denom); d != nil {
+		return d.Config.Shift
+	}
+	return 0
+}

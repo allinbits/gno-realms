@@ -203,5 +203,5 @@ func main(cur realm) {
 // a claim: false
 // claim a day later: 0 | v99 received 0
 // the earlier claim left: true
-// {"entries":[{"key":"ethereum-1/00000000000000000001","denom":"ugnot","to":"g1zzy4djuac4g6lrugky35czv92pqhmxnv0j8exx","amount":96,"reduced":0,"reason":"bridge realm","height":123,"voided":false,"paid":false,"paid_to":"","from_claim":true,"claim_paid":104},{"key":"ethereum-1/00000000000000000002","denom":"ugnot","to":"g1zzy4djuac4g6lrugky35czv92pqhmxnv0j8exx","amount":300,"reduced":0,"reason":"bridge realm","height":123,"voided":false,"paid":false,"paid_to":""}],"next":""}
+// {"entries":[{"key":"ethereum-1/00000000000000000001","denom":"ugnot","shift":0,"to":"g1zzy4djuac4g6lrugky35czv92pqhmxnv0j8exx","amount":96,"reduced":0,"reason":"bridge realm","height":123,"voided":false,"paid":false,"paid_to":"","from_claim":true,"claim_paid":104},{"key":"ethereum-1/00000000000000000002","denom":"ugnot","shift":0,"to":"g1zzy4djuac4g6lrugky35czv92pqhmxnv0j8exx","amount":300,"reduced":0,"reason":"bridge realm","height":123,"voided":false,"paid":false,"paid_to":""}],"next":""}
 // owed 0 | swept 396

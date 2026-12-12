@@ -334,17 +334,18 @@ func denomJSON(d *Denom) string {
 		",\"accepted\":" + itoa(t.Accepted) + ",\"unrecovered\":" + itoa(t.Unrecovered()) + ",\"unresolved\":" + itoa(t.Unresolved()) + "}}"
 }
 
-// ClaimJSON is a claim's JSON.
-func ClaimJSON(c Claim) string {
-	return "{\"key\":" + q(c.Key) + ",\"denom\":" + q(c.Denom) + ",\"to\":" + q(string(c.To)) +
+// ClaimJSON is a claim's JSON; shift is its denom's (ADR pr6375 §5.5): every
+// amount of a record is in the denom's units.
+func ClaimJSON(c Claim, shift int) string {
+	return "{\"key\":" + q(c.Key) + ",\"denom\":" + q(c.Denom) + ",\"shift\":" + itoa(int64(shift)) + ",\"to\":" + q(string(c.To)) +
 		",\"amount\":" + itoa(c.Amount) + ",\"paid\":" + itoa(c.Paid) + ",\"reduced\":" + itoa(c.Reduced) + ",\"fee\":" + itoa(c.Fee) +
 		",\"state\":" + q(c.State) + ",\"by\":" + q(c.By) + ",\"at\":" + itoa(c.At) + ",\"height\":" + itoa(c.Height) +
 		",\"seq\":" + itoa(c.Seq) + "}"
 }
 
-// SweepJSON is a sweep entry's JSON.
-func SweepJSON(e SweepEntry) string {
-	return "{\"key\":" + q(e.Key) + ",\"denom\":" + q(e.Denom) + ",\"to\":" + q(e.To) + ",\"amount\":" + itoa(e.Amount) + ",\"reduced\":" + itoa(e.Reduced) +
+// SweepJSON is a sweep entry's JSON, with its denom's shift.
+func SweepJSON(e SweepEntry, shift int) string {
+	return "{\"key\":" + q(e.Key) + ",\"denom\":" + q(e.Denom) + ",\"shift\":" + itoa(int64(shift)) + ",\"to\":" + q(e.To) + ",\"amount\":" + itoa(e.Amount) + ",\"reduced\":" + itoa(e.Reduced) +
 		",\"reason\":" + q(e.Reason) + ",\"height\":" + itoa(e.Height) + ",\"voided\":" + strconv.FormatBool(e.Voided) +
 		",\"paid\":" + strconv.FormatBool(e.Paid) + ",\"paid_to\":" + q(e.PaidTo) + fromClaimJSON(e) + "}"
 }
@@ -358,10 +359,11 @@ func fromClaimJSON(e SweepEntry) string {
 }
 
 // SendJSON is a send record's JSON: the full packet (hex payload values), its
-// commitment, the send's metadata and what the callbacks attached.
-func SendJSON(r SendRecord) string {
+// commitment, the send's metadata and what the callbacks attached, with its
+// denom's shift: the packet's amount is the record's followed by shift zeros.
+func SendJSON(r SendRecord, shift int) string {
 	return "{\"key\":" + q(r.Key) + ",\"packet\":" + packetJSON(r.Packet) + ",\"commitment\":" + q(hex.EncodeToString(r.Commitment)) +
-		",\"sender\":" + q(string(r.Sender)) + ",\"receiver\":" + q(r.Receiver) + ",\"denom\":" + q(r.Denom) +
+		",\"sender\":" + q(string(r.Sender)) + ",\"receiver\":" + q(r.Receiver) + ",\"denom\":" + q(r.Denom) + ",\"shift\":" + itoa(int64(shift)) +
 		",\"kind\":" + q(r.Kind) + ",\"amount\":" + itoa(r.Amount) + ",\"fee\":" + itoa(r.Fee) +
 		",\"sent_height\":" + itoa(r.SentHeight) + ",\"sent_at\":" + itoa(r.SentAt) + ",\"outcome\":" + q(r.Outcome) +
 		",\"processed_height\":" + itoa(r.ProcessedHeight) + ",\"processed_at\":" + itoa(r.ProcessedAt) +
@@ -379,9 +381,9 @@ func packetJSON(p types.Packet) string {
 		strconv.FormatUint(p.TimeoutTimestamp, 10) + ",\"payloads\":[" + strings.Join(pl, ",") + "]}"
 }
 
-// LossJSON is a loss's JSON.
-func LossJSON(l Loss) string {
-	return "{\"key\":" + q(l.Key) + ",\"direction\":" + q(l.Direction) + ",\"denom\":" + q(l.Denom) + ",\"amount\":" + itoa(l.Amount) + ",\"chain\":" + q(l.Chain) +
+// LossJSON is a loss's JSON, with its denom's shift.
+func LossJSON(l Loss, shift int) string {
+	return "{\"key\":" + q(l.Key) + ",\"direction\":" + q(l.Direction) + ",\"denom\":" + q(l.Denom) + ",\"shift\":" + itoa(int64(shift)) + ",\"amount\":" + itoa(l.Amount) + ",\"chain\":" + q(l.Chain) +
 		",\"incident\":" + q(l.Incident) + ",\"cause\":" + q(l.Cause) + "}"
 }
 
@@ -414,7 +416,10 @@ func (rd Reader) ClaimsJSON(route, from string) string {
 	if rt == nil {
 		return emptyPage
 	}
-	return page(&rt.claims, from, func(v any) string { return ClaimJSON(*v.(*Claim)) })
+	return page(&rt.claims, from, func(v any) string {
+		c := v.(*Claim)
+		return ClaimJSON(*c, rt.ShiftOf(c.Denom))
+	})
 }
 
 // SweepsJSON is a page of a route's sweep entries, by packet key.
@@ -423,7 +428,10 @@ func (rd Reader) SweepsJSON(route, from string) string {
 	if rt == nil {
 		return emptyPage
 	}
-	return page(&rt.sweeps, from, func(v any) string { return SweepJSON(*v.(*SweepEntry)) })
+	return page(&rt.sweeps, from, func(v any) string {
+		e := v.(*SweepEntry)
+		return SweepJSON(*e, rt.ShiftOf(e.Denom))
+	})
 }
 
 // SendsJSON is a page of a route's send records, by packet key.
@@ -432,7 +440,10 @@ func (rd Reader) SendsJSON(route, from string) string {
 	if rt == nil {
 		return emptyPage
 	}
-	return page(&rt.sends, from, func(v any) string { return SendJSON(*v.(*SendRecord)) })
+	return page(&rt.sends, from, func(v any) string {
+		r := v.(*SendRecord)
+		return SendJSON(*r, rt.ShiftOf(r.Denom))
+	})
 }
 
 // LossesJSON is a page of a route's loss ledger.
@@ -441,5 +452,8 @@ func (rd Reader) LossesJSON(route, from string) string {
 	if rt == nil {
 		return emptyPage
 	}
-	return page(&rt.losses, from, func(v any) string { return LossJSON(*v.(*Loss)) })
+	return page(&rt.losses, from, func(v any) string {
+		l := v.(*Loss)
+		return LossJSON(*l, rt.ShiftOf(l.Denom))
+	})
 }

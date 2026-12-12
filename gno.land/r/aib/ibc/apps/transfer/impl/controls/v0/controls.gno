@@ -64,7 +64,7 @@ func (l *routes) Claim(_ int, rlm realm, clientID, denom string, n int) int {
 		l.payOut(0, rlm, rt, denom, p.To, p.Amount)
 		l.payOut(0, rlm, rt, denom, rt.FeeCollector, p.Fee)
 		transfer.EmitRoute(0, rlm, "claim", "route", rt.Key, "packet", p.Key, "denom", denom, "to", string(p.To),
-			"amount", strconv.FormatInt(p.Amount, 10), "fee", strconv.FormatInt(p.Fee, 10))
+			"amount", strconv.FormatInt(p.Amount, 10), "fee", strconv.FormatInt(p.Fee, 10), transfer.AttributeKeyShift, strconv.Itoa(rt.ShiftOf(denom)))
 	}
 	return len(ps)
 }
@@ -82,7 +82,7 @@ func (l *routes) ClaimRefunds(_ int, rlm realm, clientID, denom string, n int) i
 	for _, p := range ps {
 		l.payOut(0, rlm, rt, denom, p.To, p.Amount)
 		transfer.EmitRoute(0, rlm, "refund", "route", rt.Key, "packet", p.Key, "denom", denom, "to", string(p.To),
-			"amount", strconv.FormatInt(p.Amount, 10))
+			"amount", strconv.FormatInt(p.Amount, 10), transfer.AttributeKeyShift, strconv.Itoa(rt.ShiftOf(denom)))
 	}
 	return len(ps)
 }
@@ -218,7 +218,7 @@ func (l *routes) Recapitalize(_ int, rlm realm, sent []chain.Coin, route string,
 		panic(err)
 	}
 	transfer.EmitRoute(0, rlm, "recapitalize", "route", rt.Key, "id", strconv.FormatInt(id, 10), "denom", r.Denom,
-		"amount", strconv.FormatInt(r.Amount, 10), "payer", string(payer))
+		"amount", strconv.FormatInt(r.Amount, 10), "payer", string(payer), transfer.AttributeKeyShift, strconv.Itoa(rt.ShiftOf(r.Denom)))
 }
 
 // successAckCommitment is the acknowledgement commitment of this app's

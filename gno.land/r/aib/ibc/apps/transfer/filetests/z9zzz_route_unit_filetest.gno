@@ -5,6 +5,7 @@ import (
 	"chain"
 	"chain/banker"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -192,6 +193,7 @@ func main(cur realm) {
 		ibcgov.NewSetDenomRequest(cross(cur), route, weth, "mint", 4_000_000_000, 10_000_000_000, 1_000, 1, 0, 0, 4_000_000_000, "", 6, 29)
 	}))
 	execute(cur, govern(cur, ibcgov.NewSetDenomRequest(cross(cur), route, weth, "mint", 4_000_000_000, 10_000_000_000, 1_000, 1, 0, 0, 4_000_000_000, "", 6, 12)))
+	execute(cur, govern(cur, ibcgov.NewSetSeatsRequest(cross(cur), govRoute, "4:"+string(watch))))
 	voucher := ics20.NewDenom(weth, ics20.NewHop("transfer", route)).IBCDenom()
 	c, _ := controlsView().DenomConfig(route, voucher)
 	println("configured: decimals", c.Decimals, "shift", c.Shift)
@@ -214,6 +216,10 @@ func main(cur realm) {
 	println("less than a unit:", status(recvWire(cur, route, 3, weth, bob.String(), "999999999999")))
 	println("2^63 units:", status(recvWire(cur, route, 4, weth, bob.String(), "9223372036854775808000000000000")))
 	println("2^96 wei:", status(recvWire(cur, route, 5, weth, bob.String(), "79228162514264337593543950336")))
+	// A refusal before the amount is read still gives its units and shift.
+	flag(cur, watch, route, ibcgov.FnCredits)
+	println("credits flagged:", status(recvWire(cur, route, 6, weth, bob.String(), "2000000000000")))
+	unflag(cur, watch, route, ibcgov.FnCredits)
 	cl, _ := controlsView().Claim(route, controls.PacketKey(route, 1))
 	println("bob's claim, in units:", cl.Amount)
 	for _, seq := range []uint64{2, 3, 4, 5} {
@@ -226,6 +232,8 @@ func main(cur realm) {
 	println("claimed:", claim(cur, route, voucher))
 	println("bob's vouchers:", transfer.VoucherBalanceOf(voucher, bob), "collector's:", transfer.VoucherBalanceOf(voucher, collector))
 	println(transfer.Render("voucher/" + voucher))
+	println(transfer.Render("vouchers"))
+	println(transfer.Render("routes/" + route + "/claims"))
 
 	// A return of 0.5 WETH: 500000 units burnt, 5e17 wei on the wire, the
 	// send record in units.
@@ -236,35 +244,14 @@ func main(cur realm) {
 		panic(err)
 	}
 	println("return: wire amount", data.Amount, "record", rec.Amount, "bob's vouchers:", transfer.VoucherBalanceOf(voucher, bob))
+	sends := transfer.Render("routes/" + route + "/sends")
+	println("send record's shift:", strings.Contains(sends, `"denom":"`+voucher+`","shift":12,`))
 
 	// Its timeout refunds the 500000 units, at once: the refund meter
 	// holds a day of the refund cap by now.
 	timeout(cur, route, seq)
 	println("bob's vouchers after the refund:", transfer.VoucherBalanceOf(voucher, bob))
 }
-
-// Output:
-// an unescrowed denom with a shift: ibcgov: controls: an unescrowed denom's token is gno-native: it takes no decimals and no shift
-// a shift past 28: ibcgov: controls: a shift is 0 to 28, not 29
-// configured: decimals 6 shift 12
-// another shift: ibcgov: a denom's unit is fixed by its first configuration: decimals 6, shift 12
-// other decimals: ibcgov: a denom's unit is fixed by its first configuration: decimals 6, shift 12
-// the same unit, a lower supply cap, at once: 9000000000
-// 1.5 WETH to bob: success ack
-// one wei past a unit: error ack
-// less than a unit: error ack
-// 2^63 units: error ack
-// 2^96 wei: error ack
-// bob's claim, in units: 1500000
-// packet 2 booked: false
-// packet 3 booked: false
-// packet 4 booked: false
-// packet 5 booked: false
-// claimed: 1
-// bob's vouchers: 1499000 collector's: 1000
-// {"denom":"ibc/2495500BDD01666856D26EE034DB2F940FD4DA91239F4D5C7AE1E9D07538CFFE","grc20reg_key":"gno.land/r/aib/ibc/apps/transfer.IBC-1","name":"0x457df1a9866af7b6a78eeba9291fc3e58b4d864b","symbol":"IBC-1","decimals":6,"total_supply":1500000}
-// return: wire amount 500000000000000000 record 500000 bob's vouchers: 999000
-// bob's vouchers after the refund: 1499000
 
 // Events:
 // [
@@ -415,6 +402,86 @@ func main(cur realm) {
 //     "pkg_path": "gno.land/r/aib/ibc/ibcgov"
 //   },
 //   {
+//     "type": "Decision",
+//     "attrs": [
+//       {
+//         "key": "id",
+//         "value": "3"
+//       },
+//       {
+//         "key": "kind",
+//         "value": "set seats"
+//       },
+//       {
+//         "key": "state",
+//         "value": "queued"
+//       },
+//       {
+//         "key": "route",
+//         "value": "ethereum-1"
+//       },
+//       {
+//         "key": "due",
+//         "value": "1236987093"
+//       }
+//     ],
+//     "pkg_path": "gno.land/r/aib/ibc/ibcgov"
+//   },
+//   {
+//     "type": "SeatFlagsEnded",
+//     "attrs": [
+//       {
+//         "key": "route",
+//         "value": "ethereum-1"
+//       },
+//       {
+//         "key": "seat",
+//         "value": "4"
+//       }
+//     ],
+//     "pkg_path": "gno.land/r/aib/ibc/ibcgov"
+//   },
+//   {
+//     "type": "SeatSet",
+//     "attrs": [
+//       {
+//         "key": "route",
+//         "value": "ethereum-1"
+//       },
+//       {
+//         "key": "seat",
+//         "value": "4"
+//       },
+//       {
+//         "key": "address",
+//         "value": "g1washgcmg95697h6lta047h6lta047h6l726ltc"
+//       }
+//     ],
+//     "pkg_path": "gno.land/r/aib/ibc/ibcgov"
+//   },
+//   {
+//     "type": "Decision",
+//     "attrs": [
+//       {
+//         "key": "id",
+//         "value": "3"
+//       },
+//       {
+//         "key": "kind",
+//         "value": "set seats"
+//       },
+//       {
+//         "key": "state",
+//         "value": "applied"
+//       },
+//       {
+//         "key": "route",
+//         "value": "ethereum-1"
+//       }
+//     ],
+//     "pkg_path": "gno.land/r/aib/ibc/ibcgov"
+//   },
+//   {
 //     "type": "route_gov",
 //     "attrs": [
 //       {
@@ -437,7 +504,7 @@ func main(cur realm) {
 //     "attrs": [
 //       {
 //         "key": "id",
-//         "value": "3"
+//         "value": "4"
 //       },
 //       {
 //         "key": "kind",
@@ -576,6 +643,10 @@ func main(cur realm) {
 //       {
 //         "key": "booked",
 //         "value": "claim"
+//       },
+//       {
+//         "key": "shift",
+//         "value": "12"
 //       }
 //     ],
 //     "pkg_path": "gno.land/r/aib/ibc/apps/transfer"
@@ -749,6 +820,96 @@ func main(cur realm) {
 //     "pkg_path": "gno.land/r/aib/ibc/apps/transfer"
 //   },
 //   {
+//     "type": "Flag",
+//     "attrs": [
+//       {
+//         "key": "route",
+//         "value": "ethereum-1"
+//       },
+//       {
+//         "key": "target",
+//         "value": "ethereum-1"
+//       },
+//       {
+//         "key": "fn",
+//         "value": "credits"
+//       },
+//       {
+//         "key": "seat",
+//         "value": "4"
+//       },
+//       {
+//         "key": "packets",
+//         "value": "0"
+//       }
+//     ],
+//     "pkg_path": "gno.land/r/aib/ibc/ibcgov"
+//   },
+//   {
+//     "type": "fungible_token_packet",
+//     "attrs": [
+//       {
+//         "key": "sender",
+//         "value": "0x5f67a5398d91087d1b37a8a43436196a7830867f"
+//       },
+//       {
+//         "key": "receiver",
+//         "value": "g1vfhkyh6lta047h6lta047h6lta047h6l03vdhu"
+//       },
+//       {
+//         "key": "denom",
+//         "value": "0x457df1a9866af7b6a78eeba9291fc3e58b4d864b"
+//       },
+//       {
+//         "key": "amount",
+//         "value": "2"
+//       },
+//       {
+//         "key": "memo",
+//         "value": ""
+//       },
+//       {
+//         "key": "success",
+//         "value": "false"
+//       },
+//       {
+//         "key": "error",
+//         "value": "credits are paused on route ethereum-1"
+//       },
+//       {
+//         "key": "shift",
+//         "value": "12"
+//       },
+//       {
+//         "key": "wire_amount",
+//         "value": "2000000000000"
+//       }
+//     ],
+//     "pkg_path": "gno.land/r/aib/ibc/apps/transfer"
+//   },
+//   {
+//     "type": "Unflag",
+//     "attrs": [
+//       {
+//         "key": "route",
+//         "value": "ethereum-1"
+//       },
+//       {
+//         "key": "target",
+//         "value": "ethereum-1"
+//       },
+//       {
+//         "key": "fn",
+//         "value": "credits"
+//       },
+//       {
+//         "key": "seat",
+//         "value": "4"
+//       }
+//     ],
+//     "pkg_path": "gno.land/r/aib/ibc/ibcgov"
+//   },
+//   {
 //     "type": "Transfer",
 //     "attrs": [
 //       {
@@ -818,6 +979,10 @@ func main(cur realm) {
 //       {
 //         "key": "fee",
 //         "value": "1000"
+//       },
+//       {
+//         "key": "shift",
+//         "value": "12"
 //       }
 //     ],
 //     "pkg_path": "gno.land/r/aib/ibc/apps/transfer"
@@ -839,11 +1004,11 @@ func main(cur realm) {
 //       },
 //       {
 //         "key": "packet_timeout_timestamp",
-//         "value": "1236472293"
+//         "value": "1237077094"
 //       },
 //       {
 //         "key": "encoded_packet_hex",
-//         "value": "0801120a657468657265756d2d311a08636c69656e742d3020e5a3cccd042abc040a087472616e7366657212087472616e736665721a0769637332302d31221a6170706c69636174696f6e2f782d736f6c69646974792d6162692a8004000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000a00000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000016000000000000000000000000000000000000000000000000006f05b59d3b2000000000000000000000000000000000000000000000000000000000000000001c0000000000000000000000000000000000000000000000000000000000000003e7472616e736665722f657468657265756d2d312f3078343537646631613938363661663762366137386565626139323931666333653538623464383634620000000000000000000000000000000000000000000000000000000000000000002867317666686b7968366c746130343768366c746130343768366c746130343768366c303376646875000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000002a307835663637613533393864393130383764316233376138613433343336313936613738333038363766000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+//         "value": "0801120a657468657265756d2d311a08636c69656e742d3020e698f1cd042abc040a087472616e7366657212087472616e736665721a0769637332302d31221a6170706c69636174696f6e2f782d736f6c69646974792d6162692a8004000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000a00000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000016000000000000000000000000000000000000000000000000006f05b59d3b2000000000000000000000000000000000000000000000000000000000000000001c0000000000000000000000000000000000000000000000000000000000000003e7472616e736665722f657468657265756d2d312f3078343537646631613938363661663762366137386565626139323931666333653538623464383634620000000000000000000000000000000000000000000000000000000000000000002867317666686b7968366c746130343768366c746130343768366c746130343768366c303376646875000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000002a307835663637613533393864393130383764316233376138613433343336313936613738333038363766000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
 //       }
 //     ],
 //     "pkg_path": "gno.land/r/aib/ibc/core"
@@ -948,6 +1113,14 @@ func main(cur realm) {
 //       {
 //         "key": "refunded",
 //         "value": "500000"
+//       },
+//       {
+//         "key": "denom",
+//         "value": "ibc/2495500BDD01666856D26EE034DB2F940FD4DA91239F4D5C7AE1E9D07538CFFE"
+//       },
+//       {
+//         "key": "shift",
+//         "value": "12"
 //       }
 //     ],
 //     "pkg_path": "gno.land/r/aib/ibc/apps/transfer"
@@ -983,3 +1156,30 @@ func main(cur realm) {
 //     "pkg_path": "gno.land/r/aib/ibc/apps/transfer"
 //   }
 // ]
+
+// Output:
+// an unescrowed denom with a shift: ibcgov: controls: an unescrowed denom's token is gno-native: it takes no decimals and no shift
+// a shift past 28: ibcgov: controls: a shift is 0 to 28, not 29
+// configured: decimals 6 shift 12
+// another shift: ibcgov: a denom's unit is fixed by its first configuration: decimals 6, shift 12
+// other decimals: ibcgov: a denom's unit is fixed by its first configuration: decimals 6, shift 12
+// the same unit, a lower supply cap, at once: 9000000000
+// 1.5 WETH to bob: success ack
+// one wei past a unit: error ack
+// less than a unit: error ack
+// 2^63 units: error ack
+// 2^96 wei: error ack
+// credits flagged: error ack
+// bob's claim, in units: 1500000
+// packet 2 booked: false
+// packet 3 booked: false
+// packet 4 booked: false
+// packet 5 booked: false
+// claimed: 1
+// bob's vouchers: 1499000 collector's: 1000
+// {"denom":"ibc/2495500BDD01666856D26EE034DB2F940FD4DA91239F4D5C7AE1E9D07538CFFE","grc20reg_key":"gno.land/r/aib/ibc/apps/transfer.IBC-1","name":"0x457df1a9866af7b6a78eeba9291fc3e58b4d864b","symbol":"IBC-1","decimals":6,"total_supply":1500000,"shift":12}
+// {"items":[{"denom":"ibc/2495500BDD01666856D26EE034DB2F940FD4DA91239F4D5C7AE1E9D07538CFFE","grc20reg_key":"gno.land/r/aib/ibc/apps/transfer.IBC-1","name":"0x457df1a9866af7b6a78eeba9291fc3e58b4d864b","symbol":"IBC-1","decimals":6,"total_supply":1500000,"shift":12}],"page":1,"total":1}
+// {"entries":[{"key":"ethereum-1/00000000000000000001","denom":"ibc/2495500BDD01666856D26EE034DB2F940FD4DA91239F4D5C7AE1E9D07538CFFE","shift":12,"to":"g1vfhkyh6lta047h6lta047h6lta047h6l03vdhu","amount":1500000,"paid":1500000,"reduced":0,"fee":1000,"state":"done","by":"packet","at":1236987094,"height":123,"seq":1}],"next":""}
+// return: wire amount 500000000000000000 record 500000 bob's vouchers: 999000
+// send record's shift: true
+// bob's vouchers after the refund: 1499000

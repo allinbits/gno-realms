@@ -43,6 +43,7 @@ func (l *logic) Render(path string) string {
 type Renderer struct {
 	store transfer.Store
 	via   func(firstHop string) string
+	shift func(ibcDenom string) (int, bool)
 }
 
 // NewRenderer returns a Renderer reading from s.
@@ -57,6 +58,14 @@ func NewRenderer(s transfer.Store) *Renderer {
 // a replacement). An empty answer keeps the first hop.
 func NewRendererVia(s transfer.Store, via func(firstHop string) string) *Renderer {
 	return &Renderer{store: s, via: via}
+}
+
+// WithShift makes a voucher's documents also give its shift, when shift
+// knows it (ADR pr6375 §5.5: the route controls pass a minted denom's
+// configured shift). It returns rd.
+func (rd *Renderer) WithShift(shift func(ibcDenom string) (int, bool)) *Renderer {
+	rd.shift = shift
+	return rd
 }
 
 // Register installs every route of this implementation on router. Routes
@@ -260,7 +269,7 @@ func (rd *Renderer) TotalEscrowForDenom(w *mux.ResponseWriter, r *mux.Request) {
 
 func (rd *Renderer) Vouchers(w *mux.ResponseWriter, r *mux.Request) {
 	RenderNode(w, jsonpage.Render(rd.store.Vouchers(), r, func(key string, v any) *json.Node {
-		return VoucherJSON(key, v.(*grc20.Token))
+		return rd.voucherJSON(key, v.(*grc20.Token))
 	}))
 }
 
@@ -271,19 +280,26 @@ func (rd *Renderer) Voucher(w *mux.ResponseWriter, r *mux.Request) {
 		RenderNode(w, NodeError("voucher token %s not found", ibcDenom))
 		return
 	}
-	RenderNode(w, VoucherJSON(ibcDenom, token))
+	RenderNode(w, rd.voucherJSON(ibcDenom, token))
 }
 
-// VoucherJSON is the voucher/ibc/{hash} document, also the items of vouchers.
-func VoucherJSON(ibcDenom string, token *grc20.Token) *json.Node {
-	return json.ObjectNode("", map[string]*json.Node{
+// voucherJSON is the voucher/ibc/{hash} document, also the items of
+// vouchers: with its shift when the renderer knows it.
+func (rd *Renderer) voucherJSON(ibcDenom string, token *grc20.Token) *json.Node {
+	fields := map[string]*json.Node{
 		"denom":        json.StringNode("", ibcDenom),
 		"grc20reg_key": json.StringNode("", GRC20RegKey(ibcDenom)),
 		"name":         json.StringNode("", token.GetName()),
 		"symbol":       json.StringNode("", token.GetSymbol()),
 		"decimals":     json.NumberNode("", float64(token.GetDecimals())),
 		"total_supply": json.NumberNode("", float64(token.TotalSupply())),
-	})
+	}
+	if rd.shift != nil {
+		if k, ok := rd.shift(ibcDenom); ok {
+			fields["shift"] = json.NumberNode("", float64(k))
+		}
+	}
+	return json.ObjectNode("", fields)
 }
 
 func (rd *Renderer) VoucherBalance(w *mux.ResponseWriter, r *mux.Request) {

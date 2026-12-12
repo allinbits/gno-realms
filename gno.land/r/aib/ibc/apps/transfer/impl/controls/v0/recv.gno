@@ -91,6 +91,15 @@ func (l *routes) OnRecvPacket(_ int, rlm realm, sourceClient, destinationClient 
 	if err := ics20impl.ValidateBaseDenomNoSlash(token); err != nil {
 		return refuse(err)
 	}
+	// The denom's unit, for every event from here on, a refusal's too.
+	denom, accDenom, kind := receivedDenom(rt, sourceClient, payload, token)
+	acc := rt.Denom(accDenom)
+	if acc != nil {
+		shift = strconv.Itoa(acc.Config.Shift)
+		if u, err := controls.ToUnits(token.Amount, acc.Config.Shift); err == nil {
+			units = strconv.FormatInt(u, 10)
+		}
+	}
 	if ibcgov.Flagged(rt.Key, ibcgov.FnCredits) {
 		return refuse(ufmt.Errorf("credits are paused on route %s", rt.Key))
 	}
@@ -104,8 +113,6 @@ func (l *routes) OnRecvPacket(_ int, rlm realm, sourceClient, destinationClient 
 	} else if transfer.IsBlocked(receiver) {
 		return refuse(ufmt.Errorf("receiver %s is blocked", data.Receiver))
 	}
-	denom, accDenom, kind := receivedDenom(rt, sourceClient, payload, token)
-	acc := rt.Denom(accDenom)
 	if acc == nil {
 		return refuse(rt.CheckCredit(accDenom, 1)) // not enabled
 	}
@@ -117,12 +124,10 @@ func (l *routes) OnRecvPacket(_ int, rlm realm, sourceClient, destinationClient 
 	// whole number of units, or more than 2^63 - 1 of them, or above the
 	// route's bound, is refused, so Ethereum refunds it whole (ADR pr6375
 	// §5.5).
-	shift = strconv.Itoa(acc.Config.Shift)
 	amount, err := controls.ToUnits(token.Amount, acc.Config.Shift)
 	if err != nil {
 		return refuse(err)
 	}
-	units = strconv.FormatInt(amount, 10)
 	if err := rt.CheckCredit(accDenom, amount); err != nil {
 		return refuse(err)
 	}
@@ -159,6 +164,6 @@ func (l *routes) OnRecvPacket(_ int, rlm realm, sourceClient, destinationClient 
 		transfer.AttributeKeyWireAmount, token.Amount,
 	)
 	transfer.EmitRoute(0, rlm, "credit", "route", rt.Key, "packet", key, "denom", accDenom,
-		"receiver", string(receiver), "amount", strconv.FormatInt(amount, 10), "booked", booked)
+		"receiver", string(receiver), "amount", strconv.FormatInt(amount, 10), "booked", booked, transfer.AttributeKeyShift, shift)
 	return types.RecvPacketResult{Status: types.PacketStatus_Success, Acknowledgement: ack.MarshalJSON()}
 }
