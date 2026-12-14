@@ -145,6 +145,10 @@ func main(cur realm) {
 	govern(cur, ibcgov.NewEthUnpauseRequest(cross(cur), govRoute, 1, "client-0"))
 	govern(cur, ibcgov.NewEthSeatsRequest(cross(cur), govRoute, "0:0x1111111111111111111111111111111111111111,4:0x2222222222222222222222222222222222222222"))
 	govern(cur, ibcgov.NewEthLimitsRequest(cross(cur), govRoute, "client-0", "0x3333333333333333333333333333333333333333", "25000000000", "100000000000", "100000000000", "0", "0"))
+	// Amounts are canonical decimals in every builder (ADR pr6375 §5.5).
+	println("a limit with a leading zero:", revive(func() {
+		ibcgov.NewEthLimitsRequest(cross(cur), govRoute, "client-0", "0x3333333333333333333333333333333333333333", "025000000000", "100000000000", "100000000000", "0", "0")
+	}))
 	govern(cur, ibcgov.NewEthVoucherRequest(cross(cur), govRoute, "client-0", "ufoo", "0x4444444444444444444444444444444444444444", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))
 	govern(cur, ibcgov.NewEthClientRequest(cross(cur), govRoute, 1, "gnoland-2", "ethereum-2", "6d61696e,2f70762f766d3a676e6f2e6c616e642f722f6169622f6962632f636f72653a",
 		"0x5555555555555555555555555555555555555555", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"))
@@ -259,6 +263,7 @@ func main(cur realm) {
 }
 
 // Output:
+// a limit with a leading zero: ibcgov: maxPerMessage: "025000000000" is not a canonical decimal
 // kind2-unpause-route : envelope equal true
 // kind3-seats : envelope equal true
 // kind4-limits : envelope equal true

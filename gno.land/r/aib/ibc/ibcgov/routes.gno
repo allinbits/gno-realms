@@ -958,7 +958,7 @@ var knownOps = map[string]bool{
 // NewTransferOpRequest decides a transfer-app operation this realm has no
 // builder for, after 7 days (ADR pr6375 §5.5, "One generic operation on each
 // side"): a later implementation's operation, such as a change of a denom's
-// precision. op is its name (1 to 32 of a-z, 0-9, ' ' and '-', none of the
+// precision. op is its name (1 to 32 of a-z, 0-9, ' ', '-' and '_', none of the
 // operations with a builder of their own); fields its parameters, one
 // "name=value" per line (names unique, of a-z, A-Z and 0-9; "route" and
 // "unit" are this builder's). route, when not "", is the route it concerns:
@@ -971,7 +971,7 @@ var knownOps = map[string]bool{
 // 7 days.
 func NewTransferOpRequest(cur realm, route, op, fields string) Request {
 	if !isOpName(op) {
-		panic("ibcgov: an operation name is 1 to 32 of a-z, 0-9, ' ' and '-', not " + strconv.Quote(op))
+		panic("ibcgov: an operation name is 1 to 32 of a-z, 0-9, ' ', '-' and '_', not " + strconv.Quote(op))
 	}
 	if knownOps[op] {
 		panic("ibcgov: operation " + strconv.Quote(op) + " has a builder of its own")
@@ -1019,7 +1019,7 @@ func isOpName(s string) bool {
 		return false
 	}
 	for i := 0; i < len(s); i++ {
-		if c := s[i]; !(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9') && c != ' ' && c != '-' {
+		if c := s[i]; !(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9') && c != ' ' && c != '-' && c != '_' {
 			return false
 		}
 	}

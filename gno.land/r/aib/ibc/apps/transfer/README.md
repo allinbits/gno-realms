@@ -432,9 +432,15 @@ The token name is the base denomination (e.g. `uatom`) as a display field
 within grc20's bounds: a control character is shown as `?`, and a base
 denomination longer than 64 bytes is cut on a character boundary and ends
 in `...` (the full one stays in the denom record and the renders). The
-symbol is allocated when the voucher is created (e.g. `IBC-1`). Every voucher has zero decimals: the
-counterparty's decimal metadata is not carried over, and balances are the
-unscaled base-unit amounts the packets carried. For the full denom and richer metadata
+symbol is allocated when the voucher is created (e.g. `IBC-1`). A voucher of
+a plain ICS-20 client has zero decimals: the counterparty's decimal metadata
+is not carried over, and balances are the unscaled base-unit amounts the
+packets carried. A voucher of an Ethereum route's minted denom has the
+decimals its configuration gives (ADR 0009) and counts in units of 10^shift
+of the token's base units: with decimals 6 and shift 12, a deposit of 100
+tokens carries 100000000000000000000 on the wire and books 100000000
+vouchers. Read `decimals` and `shift` from the `voucher/ibc/{HASH}` render.
+For the full denom and richer metadata
 (trace hops, total supply), query the render endpoint `voucher/ibc/{HASH}`.
 
 Base denominations are the counterparty's and are accepted as received, like
@@ -590,12 +596,13 @@ transfer app then requires:
   id of up to 128 characters);
 - an amount that is a decimal integer of at most 2^256 - 1 and strictly
   positive read as an int256 (one at or above 2^255, an ABI uint256 word
-  included, reads as negative and is refused). To be sent or credited it
-  must also fit int64 (at most 9,223,372,036,854,775,807); on an Ethereum
-  route, a minted denom's amount is in units of 10^shift base units (ADR
-  0009): a receive must be a whole number of units, at most 2^96 - 1 base
-  units and 2^63 - 1 units, and a voucher return carries its amount
-  followed by shift zeros;
+  included, reads as negative and is refused). What is credited or sent
+  must fit int64 (at most 9,223,372,036,854,775,807): over a plain ICS-20
+  client the packet amount itself; on an Ethereum route, for a minted
+  denom, the amount in its units of 10^shift base units (ADR 0009): a
+  receive must be a whole number of units, at most 2^96 - 1 base units and
+  2^63 - 1 units, and a voucher return carries its amount followed by shift
+  zeros;
 - a sender that is not blank, and a receiver that is not blank except on an
   Ethereum route, which books an undecodable receiver, blank included, as an
   owed sweep entry;

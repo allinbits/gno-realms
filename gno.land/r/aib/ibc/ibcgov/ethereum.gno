@@ -12,6 +12,7 @@ import (
 	"gno.land/p/aib/encoding/abi/v0"
 	"gno.land/p/aib/encoding/ethaddr/v0"
 	"gno.land/p/aib/ibc/app/v0"
+	"gno.land/p/aib/ibc/ics20/govop/v0"
 	"gno.land/p/aib/ibc/types/v0"
 	"gno.land/p/nt/ufmt/v0"
 	"gno.land/r/aib/ibc/apps/transfer"
@@ -1789,7 +1790,14 @@ func mustHexBytes(s string) []byte {
 	return b
 }
 
+// mustUint256 reads an amount of an Ethereum-bound decision, in Ethereum's
+// base units: a canonical decimal (govop.IsAmount: no sign, no leading zero,
+// at most 78 digits), as every ibcgov builder takes amounts (ADR pr6375
+// §5.5), and at most 2^256 - 1.
 func mustUint256(name, s string) abi.Value {
+	if !govop.IsAmount(s) {
+		panic("ibcgov: " + name + ": " + strconv.Quote(s) + " is not a canonical decimal")
+	}
 	v, err := abi.Uint256Decimal(s)
 	if err != nil {
 		panic("ibcgov: " + name + ": " + err.Error())

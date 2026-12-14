@@ -1447,7 +1447,7 @@ func main(cur realm) {
 // void recorded after the payout: spent: controls: ethereum-1/00000000000000000007 cannot be voided that way as it stands
 // an unknown operation: ibcgov: controls: unknown operation "set precision"
 // an operation with a builder: ibcgov: operation "sweep" has a builder of its own
-// a malformed name: ibcgov: an operation name is 1 to 32 of a-z, 0-9, ' ' and '-', not "Set"
+// a malformed name: ibcgov: an operation name is 1 to 32 of a-z, 0-9, ' ', '-' and '_', not "Set"
 // the route field: ibcgov: a field is name=value, its name of a-z, A-Z and 0-9 and neither route nor unit: "route=other"
 // a field twice: ibcgov: field a named twice
 // holder operation: transfer: the active implementation v0 runs no holder operation "convert"

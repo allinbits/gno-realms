@@ -46,8 +46,12 @@ configuration (`checkSetDenom`, and the builder). At the packet boundary
   `Shift` zeros; its refund mints `a` back;
 - an escrowed (gno-native) denom has shift 0.
 
-Every amount of the denom on the route is in units, and every render and
-event gives the shift beside it (`shift`, `wire_amount`). No amount is summed
+Every amount of the denom on the route is in units. The renders and the
+transfer app's packet and route events give the shift beside it, and the
+packet events the wire amount (`shift`, `wire_amount`); a refusal before the
+amount is read, or of an amount that is not a whole number of units, leaves
+the units (and before the denom is known, the shift) empty. The voucher's
+grc20 `Transfer` events are in its base units, which are the units. No amount is summed
 across denoms: the route counts denoms with losses instead
 (`unrecovered_denoms`, `unresolved_denoms`, the latter a maintained counter).
 
@@ -56,16 +60,26 @@ across denoms: the route counts denoms with losses instead
 - The parameters of a governance operation are named string fields
   (`gno.land/p/aib/ibc/ics20/govop/v0`): names ascending and unique, one
   encoding, at most 32 fields and 16,384 bytes, lists of at most 64, amounts
-  canonical decimals of at most 78 digits. These bounds are permanent.
+  canonical decimals of at most 78 digits, in every builder (the
+  Ethereum-bound ones' amounts in base units included). These bounds are
+  permanent.
 - `ibcgov` reads route topology only, through `transfer.Routes()` (a
   `RouteView` the installed implementation answers: a client's route, a
   route's current and replaced clients, whether any route exists, whether an
   address is a fee collector). The proxies' continuity and fee-collector
   checks read the same view.
 - The installed implementation answers `transfer.GovCheck` when a decision is
-  built (a refusal panics) and recorded (a refusal spends it): every check of
-  its own records, the configuration's validity, and whether a denom change
-  loosens and so waits 7 days. `GovApply` re-checks everything.
+  built (a refusal panics) and recorded (a refusal spends it): the
+  configuration and its unit, the accounting, the references a decision's
+  amounts are in, a loss or an acceptance against the records as `GovApply`
+  would (`Registry.Check` shares their checks), whether a void, restore,
+  revocation, reopening or settlement names what it may act on, and whether a
+  denom change loosens and so waits 7 days. What can change during the delay
+  or depends on other state (a credit's receipt and acknowledgement,
+  payability, the route's closure, a settlement's proven outcomes, the
+  reopening's blockers, a cap's launch floor) is checked only when the
+  decision executes, where a refusal spends it. `GovApply` re-checks
+  everything.
 - Every decision with amounts carries the implementation's unit stamp
   (`denom=shift`, sorted), recorded in the parameters and shown in the text;
   a stamp that no longer holds is refused at recording and execution. A
@@ -92,7 +106,11 @@ implementation keeps its own ledger in the extension store.
 - `ibcgov.NewTransferOpRequest(route, op, fields)` decides an operation
   `ibcgov` has no builder for, always after 7 days, checked and stamped by
   the implementation and applied by it; the names of operations with their
-  own builder are refused, and free-form values are shown inert.
+  own builder are refused, and free-form values are shown inert. Its grammar
+  is permanent: a name is 1 to 32 of a-z, 0-9, space, `-` and `_`; fields are
+  `name=value` lines, names 1 to 32 of a-z, A-Z and 0-9, each once; `route`
+  and `unit` are the builder's, counted within the format's bounds with the
+  stamp.
 - `transfer.HolderOp(op, params)` runs a named operation of an implementation
   that offers `HolderLogic`, with the caller as the holder; refused for a
   blocked holder or an implementation without it (this line has none).
@@ -100,12 +118,15 @@ implementation keeps its own ledger in the extension store.
 ### 5. Mirrored losses in base units (P4)
 
 A loss Ethereum's transfer app paid out is recorded exactly in Ethereum's base
-units (`RecordMirrorLoss`, a wide counter, at most 2^96 − 1 per loss), in a
+units (`RecordMirrorLoss`, a wide counter, at most 2^96 − 1 per loss; an
+acceptance on mirrors at most 36 digits), in a
 `Mirrored` balance per denom and per incident apart from the losses gno.land
 owns, which stay in units. A mirror is resolved only by an accepted deficit,
 also in base units (`AcceptMirror`). A route has an unresolved loss while
 either balance is open; the reopening accepts both, each in its own unit, and
-reports how many incidents it accepted. Mirror decisions are stamped with
+forms no sum across denoms: its batches return how many incidents they
+accepted (internally; the decision's note and the route event give the
+number of denoms left unresolved). Mirror decisions are stamped with
 shift 0, and the renders give a mirror's amount as a decimal string with
 shift 0 and each denom's mirrored balance beside its owned one.
 

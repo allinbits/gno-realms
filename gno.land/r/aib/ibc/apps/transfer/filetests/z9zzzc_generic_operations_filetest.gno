@@ -122,6 +122,9 @@ func main(cur realm) {
 	execute(cur, id)
 	println("what reached it:", decided(id))
 	println("refused when built:", revive(func() { ibcgov.NewTransferOpRequest(cross(cur), "", "set precision", "shift=9") }))
+	// A name with '_' reaches the implementation, which refuses one it does
+	// not know.
+	println("set_precision:", revive(func() { ibcgov.NewTransferOpRequest(cross(cur), "", "set_precision", "denom=ibc/X") }))
 
 	// The bounds hold with the unit stamp: 31 fields and the stamp fit the
 	// format's 32, a 32nd field does not; and an encoding that fits only
@@ -162,6 +165,7 @@ func main(cur realm) {
 // executed: applied - set precision
 // what reached it: spent - spent: received denom=ibc/X fail=yes shift=9 unit=ibc/X=12
 // refused when built: ibcgov: set precision names a denom
+// set_precision: ibcgov: controls: unknown operation "set_precision"
 // 31 fields: true
 // 32 fields: ibcgov: the operation's parameters with their unit stamp exceed the format's bounds (32 fields, 16384 bytes)
 // fits only without the stamp: true ibcgov: the operation's parameters with their unit stamp exceed the format's bounds (32 fields, 16384 bytes)
