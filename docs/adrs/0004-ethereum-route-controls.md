@@ -18,6 +18,11 @@
 - Superseded in part by: ADR 0006 (proofs are `[]byte`, so they carry no
   caller code: the rows of the entry-point guard table below about proofs,
   `Ext` and `ics23.CheckProofs` are updated to it).
+- Superseded in part by: ADR 0009 (limited precision on int64: a minted
+  denom's amounts are in its unit of 10^shift base units; ibcgov reads no
+  controls type and the implementation validates its operations; losses
+  mirrored from Ethereum are kept in its base units, apart from the owned
+  ones).
 - Depends on: ADR 0001, ADR 0002, ADR 0003.
 
 ## Context

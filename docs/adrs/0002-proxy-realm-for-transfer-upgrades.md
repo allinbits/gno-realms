@@ -5,6 +5,9 @@
 - Issue: [#22](https://github.com/allinbits/gno-realms/issues/22) (Use proxy realms)
 - Plan: [`docs/upgradability-plan.md`](../upgradability-plan.md), §5.3
 - Depends on: [ADR 0001](./0001-proxy-realm-for-core-upgrades.md)
+- Superseded in part by: [ADR 0009](./0009-limited-precision-on-int64.md)
+  (amounts are decimal strings at the proxy; vouchers are keyed apart from
+  denoms; holder operations)
 - Deciders: @tbruyelle
 
 ## Context

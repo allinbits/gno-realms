@@ -357,6 +357,31 @@ from the first block, the governor yields right after the deployment.
    happens, cancel the decision (`NewCancelRequest`) or execute it again
    once the token transfers; if executing it later would be unsafe, cancel
    it and propose it again.
+
+   **A minted denom's unit (ADR 0009, gno ADR pr6375 §5.5).** Amounts on
+   gno.land are `int64`, so an Ethereum token is kept to a governed number of
+   decimals while the wire and Ethereum keep all of them:
+   - Configure `decimals = min(the token's decimals, 6)` and
+     `shift = the token's decimals − decimals` (an 18-decimal token: 6 and
+     12; a 6-decimal token: 6 and 0). Fewer decimals for a token whose whole
+     supply would not fit 2^63 − 1 at 6. Every amount of the request (caps,
+     fee, refund cap) is then in units of 10^shift base units.
+   - The unit is fixed by the denom's first configuration: check it during
+     the 7 days before the enablement executes. A later request naming
+     another unit is refused.
+   - **One unit must pass Ethereum's limits** for the token, which gno.land
+     cannot read: set by the kind 4 (`NewEthLimitsRequest`, in base units),
+     executed on Ethereum before the denom is enabled here, and kept so by
+     every later kind 4. For returns, `maxPerMessage` and `dayCap` must each
+     be at least one unit (10^shift), or no voucher can return. For
+     deposits, set `sendMin` to at least one unit, which refuses at the
+     source a deposit smaller than a unit (it would be refused here and
+     refunded after a round trip); and the interval from `sendMin` to
+     `sendMax` (0: no maximum), cut at 2^96 − 1 and at 2^63 − 1 units, must
+     contain a whole multiple of the unit. A deposit that is not a whole
+     number of units is refused with an error acknowledgement and refunded
+     in full on Ethereum.
+   - The monitors watch both conditions.
 6. Once the channel is bound (never before: see step 4), a client of a
    route is replaced with `NewReplaceRouteRequest` (an Active
    Ethereum client that is no route's client yet, authenticating the route's
