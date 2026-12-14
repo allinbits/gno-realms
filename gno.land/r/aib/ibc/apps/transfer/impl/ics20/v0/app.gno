@@ -296,7 +296,7 @@ func (l *logic) OnRecvPacket(_ int, rlm realm, sourceClient, destinationClient s
 		transfer.EmitDenom(0, rlm, token.Denom.HashHex(), string(token.Denom.MarshalJSON()))
 
 		// Mint voucher tokens to the receiver
-		l.store.GetOrCreateVoucher(0, rlm, token.Denom.Base, voucherDenom, 0)
+		l.store.GetOrCreateVoucher(0, rlm, token.Denom, voucherDenom, 0)
 		if err := l.store.MintVoucher(0, rlm, voucherDenom, receiver, amount); err != nil {
 			ackErr = ufmt.Errorf("mint voucher error: %v", err)
 			ack = types.NewErrorAppAcknowledgement(ackErr)

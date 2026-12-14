@@ -299,6 +299,21 @@ func main(cur realm) {
 	println("claimed:", claim(cur, route, voucher))
 	d, _ := ibcgov.Decision(govern(cur, void))
 	println("void recorded after the payout:", d.Note)
+	// The generic operation: a later implementation's operation, which this
+	// one does not know, is refused when built; one with a builder of its
+	// own, a malformed name or field, never reaches the implementation.
+	println("an unknown operation:", try(func() {
+		ibcgov.NewTransferOpRequest(cross(cur), route, "set precision", "denom="+voucher+"\nshift=9")
+	}))
+	println("an operation with a builder:", try(func() { ibcgov.NewTransferOpRequest(cross(cur), route, "sweep", "") }))
+	println("a malformed name:", try(func() { ibcgov.NewTransferOpRequest(cross(cur), "", "Set", "") }))
+	println("the route field:", try(func() { ibcgov.NewTransferOpRequest(cross(cur), route, "x", "route=other") }))
+	println("a field twice:", try(func() { ibcgov.NewTransferOpRequest(cross(cur), "", "x", "a=1\na=2") }))
+	println("holder operation:", try(func() {
+		testing.SetRealm(testing.NewUserRealm(bob))
+		transfer.HolderOp(cross(cur), "convert", voucher)
+	}))
+	testing.SetRealm(testing.NewCodeRealm("gno.land/r/aib/main"))
 }
 
 // Events:
@@ -1430,3 +1445,9 @@ func main(cur realm) {
 // 2 WETH to alice: success ack
 // claimed: 1
 // void recorded after the payout: spent: controls: ethereum-1/00000000000000000007 cannot be voided that way as it stands
+// an unknown operation: ibcgov: controls: unknown operation "set precision"
+// an operation with a builder: ibcgov: operation "sweep" has a builder of its own
+// a malformed name: ibcgov: an operation name is 1 to 32 of a-z, 0-9, ' ' and '-', not "Set"
+// the route field: ibcgov: a field is name=value, its name of a-z, A-Z and 0-9 and neither route nor unit: "route=other"
+// a field twice: ibcgov: field a named twice
+// holder operation: transfer: the active implementation v0 runs no holder operation "convert"

@@ -38,7 +38,7 @@ func (l *routes) ensureVoucher(_ int, rlm realm, denom ics20.Denom, accDenom str
 		l.store.SetDenom(0, rlm, denom)
 	}
 	transfer.EmitDenom(0, rlm, denom.HashHex(), string(denom.MarshalJSON()))
-	l.store.GetOrCreateVoucher(0, rlm, denom.Base, accDenom, decimals)
+	l.store.GetOrCreateVoucher(0, rlm, denom, accDenom, decimals)
 }
 
 // OnRecvPacket, on a route, books the transfer as a claim keyed by the packet (or a sweep entry) in

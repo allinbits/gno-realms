@@ -45,6 +45,9 @@ type routeParams struct {
 	// enrolment and replacement also change this realm's records.
 	enroll  bool
 	replace string // the old client a replacement retires
+	// generic is an operation this realm has no builder for
+	// (NewTransferOpRequest); without a route it is global.
+	generic bool
 }
 
 // deferredBy defers a decision paying out of a route while the matching
@@ -94,7 +97,7 @@ func (p *routeParams) apply(cur realm, t int64) (string, string) {
 		}
 	}
 	var g *routeGov
-	if !p.enroll {
+	if !p.enroll && !(p.generic && route == "") {
 		if g = enrolledGov(route); g == nil {
 			return "", "no route " + route
 		}
@@ -935,6 +938,99 @@ func NewReplaceRouteRequest(cur realm, route, newClientID string, suspectFrom in
 func NewReopenRouteRequest(cur realm, route string) Request {
 	route = mustRoute(route)
 	return routeRequest(cur, govop.OpReopen, "reopen route", "reopen route "+route, govop.New(govop.Route, route), true)
+}
+
+// knownOps are the transfer-app operations this realm has a builder for,
+// each with its own checks: the generic builder refuses them.
+var knownOps = map[string]bool{
+	govop.OpEnroll: true, govop.OpDenom: true, govop.OpCollector: true, govop.OpRefuse: true, govop.OpUnrefuse: true,
+	govop.OpVoid: true, govop.OpRestore: true, govop.OpCredit: true, govop.OpSweep: true, govop.OpLoss: true,
+	govop.OpRecapitalize: true, govop.OpRevokeRecap: true, govop.OpReduce: true, govop.OpAccept: true,
+	govop.OpSettle: true, govop.OpReplace: true, govop.OpReopen: true,
+}
+
+// NewTransferOpRequest decides a transfer-app operation this realm has no
+// builder for, after 7 days (ADR pr6375 §5.5, "One generic operation on each
+// side"): a later implementation's operation, such as a change of a denom's
+// precision. op is its name (1 to 32 of a-z, 0-9, ' ' and '-', none of the
+// operations with a builder of their own); fields its parameters, one
+// "name=value" per line (names unique, of a-z, A-Z and 0-9; "route" and
+// "unit" are this builder's). route, when not "", is the route it concerns:
+// a route key or one of its clients, recorded as the "route" field, and the
+// decision is route-scoped; "" makes it global. The installed implementation
+// validates it when it is built (a refusal panics) and recorded (a refusal
+// spends it), gives the unit stamp of its amounts, and applies it with
+// GovApply, refusing an operation it does not know. Any guardian flag that
+// should defer it is the implementation's to read (Flagged). It always waits
+// 7 days.
+func NewTransferOpRequest(cur realm, route, op, fields string) Request {
+	if !isOpName(op) {
+		panic("ibcgov: an operation name is 1 to 32 of a-z, 0-9, ' ' and '-', not " + strconv.Quote(op))
+	}
+	if knownOps[op] {
+		panic("ibcgov: operation " + strconv.Quote(op) + " has a builder of its own")
+	}
+	var p govop.Params
+	if route != "" {
+		route = mustRoute(route)
+		p = p.With(govop.Route, route)
+	}
+	var names []string
+	for _, line := range strings.Split(fields, "\n") {
+		if line == "" {
+			continue
+		}
+		name, value, ok := strings.Cut(line, "=")
+		if !ok || !isFieldName(name) || name == govop.Route || name == govop.Unit {
+			panic("ibcgov: a field is name=value, its name of a-z, A-Z and 0-9 and neither route nor unit: " + strconv.Quote(line))
+		}
+		if _, dup := p.Get(name); dup {
+			panic("ibcgov: field " + name + " named twice")
+		}
+		p = p.With(name, value)
+		names = append(names, name+"="+value)
+	}
+	if len(p.Encode()) > govop.MaxSize || len(p.Names()) > govop.MaxFields {
+		panic("ibcgov: the fields exceed the operation format's bounds")
+	}
+	text := "transfer operation " + strconv.Quote(op)
+	if route != "" {
+		text += " on route " + route
+	}
+	text += ": " + strings.Join(names, "; ")
+	rp := &routeParams{op: op, generic: true}
+	text = rp.stampUnit(p, text)
+	sc := globalScope()
+	if route != "" {
+		sc = routeScope(route)
+	}
+	return propose(cur, "transfer op", text, func(cur realm, made, t int64) {
+		decideRoute(cur, "transfer op", text, rp, made, t, true, sc)
+	})
+}
+
+func isOpName(s string) bool {
+	if s == "" || len(s) > 32 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; !(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9') && c != ' ' && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+func isFieldName(s string) bool {
+	if s == "" || len(s) > 32 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; !(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') && !(c >= '0' && c <= '9') {
+			return false
+		}
+	}
+	return true
 }
 
 // bindParams opens a route's governance epoch 1 over its client.

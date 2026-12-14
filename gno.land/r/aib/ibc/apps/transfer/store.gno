@@ -73,11 +73,16 @@ type Store interface {
 	VoucherToken(ibcDenom string) *grc20.Token
 	// Vouchers is a read-only view; values are *grc20.Token.
 	Vouchers() bptree.ITree
-	// GetOrCreateVoucher is the voucher of voucherDenom, created with
-	// decimals if it did not exist. An existing voucher keeps the decimals it
-	// was created with: passing others panics, an implementation's mistake
-	// caught here (a grc20 token's decimals never change).
-	GetOrCreateVoucher(_ int, rlm realm, baseDenom, voucherDenom string, decimals int) *grc20.Token
+	// GetOrCreateVoucher is the voucher of denom named key, created with
+	// decimals if it did not exist (ADR pr6375 §5.5). A voucher is named by
+	// its key, apart from its denom, so a denom can have a second voucher in
+	// another unit: the first voucher of a denom is keyed by the denom's IBC
+	// denom, a later one by the IBC denom, "-" and a suffix (VoucherKeyOf).
+	// Every voucher entry point names the voucher by its key. An existing
+	// voucher keeps the denom and the decimals it was created with: passing
+	// others panics, an implementation's mistake caught here (a grc20
+	// token's decimals never change).
+	GetOrCreateVoucher(_ int, rlm realm, denom ics20.Denom, key string, decimals int) *grc20.Token
 	MintVoucher(_ int, rlm realm, ibcDenom string, to address, amount int64) error
 	BurnVoucher(_ int, rlm realm, ibcDenom string, from address, amount int64) error
 
@@ -158,6 +163,7 @@ type voucher struct {
 	token  *grc20.Token
 	ledger *grc20.PrivateLedger
 	symbol string // its grc20 symbol and registry key's symbol, allocated once
+	denom  string // the IBC denom it is a voucher of
 }
 
 func init() {
@@ -305,9 +311,9 @@ func (transferStore) Vouchers() bptree.ITree {
 	return readOnlyTree{t: voucherTokens, mapValue: func(v any) any { return v.(*voucher).token }}
 }
 
-func (transferStore) GetOrCreateVoucher(_ int, rlm realm, baseDenom, voucherDenom string, decimals int) *grc20.Token {
+func (transferStore) GetOrCreateVoucher(_ int, rlm realm, denom ics20.Denom, key string, decimals int) *grc20.Token {
 	assertProxyRealm(0, rlm)
-	return getOrCreateVoucher(0, rlm, baseDenom, voucherDenom, decimals).token
+	return getOrCreateVoucher(0, rlm, denom, key, decimals).token
 }
 
 func (transferStore) MintVoucher(_ int, rlm realm, ibcDenom string, to address, amount int64) error {
@@ -603,24 +609,72 @@ func voucherSymbolOf(id uint64) string {
 // symbol is allocated from the voucher ids (see VoucherSymbol), and its
 // grc20reg slug is the full hash: the registry key rlmpath.symbol is unique
 // per voucher, so no denom, whatever its hash, can take another's key.
-func getOrCreateVoucher(_ int, rlm realm, baseDenom, voucherDenom string, decimals int) *voucher {
-	if decimals < 0 {
-		panic(ufmt.Sprintf("voucher %s: negative decimals", voucherDenom))
+func getOrCreateVoucher(_ int, rlm realm, denom ics20.Denom, key string, decimals int) *voucher {
+	ibcDenom := denom.IBCDenom()
+	if !isVoucherKeyOf(key, ibcDenom) {
+		panic(ufmt.Sprintf("voucher key %s is not %s or %s-<1 to 16 of a-z0-9>", key, ibcDenom, ibcDenom))
 	}
-	if v := voucherTokens.Get(voucherDenom); v != nil {
+	if decimals < 0 {
+		panic(ufmt.Sprintf("voucher %s: negative decimals", key))
+	}
+	if v := voucherTokens.Get(key); v != nil {
 		inst := v.(*voucher)
 		if inst.token.GetDecimals() != decimals {
-			panic(ufmt.Sprintf("voucher %s has %d decimals, not %d", voucherDenom, inst.token.GetDecimals(), decimals))
+			panic(ufmt.Sprintf("voucher %s has %d decimals, not %d", key, inst.token.GetDecimals(), decimals))
 		}
 		return inst
 	}
 	id := nextVoucherID.Next()
 	sym := voucherSymbolOf(uint64(id))
-	token, ledger := grc20.NewToken(voucherName(baseDenom), sym, decimals, id, rlm)
-	inst := &voucher{token: token, ledger: ledger, symbol: sym}
-	voucherTokens.Set(voucherDenom, inst)
-	grc20reg.Register(cross(rlm), token, voucherDenom[len("ibc/"):])
+	token, ledger := grc20.NewToken(voucherName(denom.Base), sym, decimals, id, rlm)
+	inst := &voucher{token: token, ledger: ledger, symbol: sym, denom: ibcDenom}
+	voucherTokens.Set(key, inst)
+	grc20reg.Register(cross(rlm), token, key[len("ibc/"):])
 	return inst
+}
+
+// maxVoucherSuffix bounds the suffix of a later voucher's key.
+const maxVoucherSuffix = 16
+
+// isVoucherKeyOf reports whether key names a voucher of the IBC denom
+// ibcDenom: ibcDenom itself (its first voucher), or ibcDenom, "-" and 1 to
+// 16 of a-z and 0-9 (a later one), which grc20reg takes as a slug.
+func isVoucherKeyOf(key, ibcDenom string) bool {
+	if key == ibcDenom {
+		return true
+	}
+	suffix, ok := strings.CutPrefix(key, ibcDenom+"-")
+	if !ok || suffix == "" || len(suffix) > maxVoucherSuffix {
+		return false
+	}
+	for i := 0; i < len(suffix); i++ {
+		if c := suffix[i]; !(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9') {
+			return false
+		}
+	}
+	return true
+}
+
+// VoucherKeyOf is the key of a voucher of the IBC denom ibcDenom: ibcDenom
+// for suffix "" (its first voucher), ibcDenom-suffix otherwise; "" if suffix
+// is not 1 to 16 of a-z0-9.
+func VoucherKeyOf(ibcDenom, suffix string) string {
+	if suffix == "" {
+		return ibcDenom
+	}
+	if key := ibcDenom + "-" + suffix; isVoucherKeyOf(key, ibcDenom) {
+		return key
+	}
+	return ""
+}
+
+// VoucherDenom is the IBC denom the voucher named key is a voucher of, ""
+// if there is no such voucher.
+func VoucherDenom(key string) string {
+	if v := getVoucher(key); v != nil {
+		return v.denom
+	}
+	return ""
 }
 
 // voucherName is a base denom as a grc20 token name, a display field: a

@@ -12,6 +12,8 @@ import (
 // IBC protocol. It supports three token types, detected automatically from the
 // denom argument:
 //   - IBC voucher (denom starts with "ibc/"): burns the voucher GRC20 token.
+//     denom is then the voucher's key (VoucherKeyOf): its IBC denom for the
+//     first voucher of a denom, which is every voucher this code line makes.
 //   - Non-IBC GRC20 token (registered in grc20reg): escrows via TransferFrom.
 //   - Native coin (everything else): the coin must be sent with the transaction
 //     via the send field, and must match denom and amount.
@@ -47,6 +49,9 @@ func Transfer(cur realm, clientID, receiver, denom, amount string, timeoutTimest
 // spelling: the ledger keys balances by the string, so an uppercase one
 // would credit a balance its owner cannot spend. amount is a positive
 // canonical decimal string, in the voucher's base units.
+//
+// ibcDenom names the voucher by its key (VoucherKeyOf), as every voucher
+// entry point does.
 func VoucherSend(cur realm, ibcDenom string, to address, amount string) {
 	to = mustCanonicalAddress(to)
 	n, err := ics20.ParseAmount64(amount)
