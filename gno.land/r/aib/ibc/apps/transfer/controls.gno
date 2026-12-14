@@ -119,6 +119,10 @@ type RouteView interface {
 	Replaced(route string) []string
 	// HasRoutes reports whether any route is enrolled.
 	HasRoutes() bool
+	// IsFeeCollector reports whether a is the fee collector of any route:
+	// such an address is never registered as an implementation (ADR pr6375
+	// §7.8).
+	IsFeeCollector(a address) bool
 }
 
 // Routes is the route topology, as the active implementation answers it

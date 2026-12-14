@@ -17,6 +17,7 @@ import (
 const (
 	upgradeTestImplPath  = implPathPrefix + "vtest"
 	upgradeTestImplPath2 = implPathPrefix + "vtest2"
+	upgradeTestImplPath3 = implPathPrefix + "vtest3"
 )
 
 // upgradeTestLogic is a stand-in implementation declared in this package to
@@ -303,6 +304,9 @@ func (layoutRoutes) Client(route string) string {
 }
 func (layoutRoutes) Replaced(route string) []string { return []string{"client-1"} }
 func (layoutRoutes) HasRoutes() bool                { return true }
+func (layoutRoutes) IsFeeCollector(a address) bool {
+	return a == chain.PackageAddress(upgradeTestImplPath3)
+}
 
 // The governance realm's route topology is the installed implementation's
 // answer, whatever its layout: the proxy does not read an extension of its
@@ -327,4 +331,17 @@ func TestRoutesAskTheImplementation(cur realm, t *testing.T) {
 	// Its routes hold the controls in place: a version without them is
 	// refused.
 	uassert.True(t, strings.Contains(controlsContinuity(false), "cannot replace them once a route has them"))
+	// Its fee collectors too: the address of one is never registered as an
+	// implementation, by this proxy or the core's (which asks this app).
+	collector := chain.PackageAddress(upgradeTestImplPath3)
+	uassert.True(t, isFeeCollector(collector))
+	uassert.True(t, (&App{}).IsFeeCollector(collector))
+	uassert.False(t, isFeeCollector(chain.PackageAddress(upgradeTestImplPath)))
+	uassert.AbortsContains(t, cur, "is a route's fee collector", func() {
+		registerAs(cur, upgradeTestImplPath3, newUpgradeTestLogic)
+	})
+	testing.SetRealm(testing.NewCodeRealm(implPathPrefix + "vtest4"))
+	uassert.AbortsContains(t, cur, "wrapped "+upgradeTestImplPath3+" is a route's fee collector", func() {
+		RegisterImpl(cross(cur), newUpgradeTestLogic, "vtest", nil, false, upgradeTestImplPath3)
+	})
 }
