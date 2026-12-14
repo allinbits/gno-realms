@@ -332,7 +332,9 @@ from the first block, the governor yields right after the deployment.
    anyone can execute it, so the check cannot wait until execution: a
    denom enablement recorded before the check could be executed by anyone
    before the launch is proven. If one was recorded early, cancel it
-   (`NewCancelRequest`) and record it again after the check. Ethereum activates its side by a governed kind 4
+   (`NewCancelRequest`) and record it again after the check. Enable each
+   denom here first, with `NewSetDenomRequest` (below), then activate its
+   token on Ethereum by a governed kind 4
    (`NewEthLimitsRequest`), which names the route by the **router's**
    client id, `core.CounterpartyClientID(clientID)` (`client-0` at
    launch), never by this chain's `clientID` (`ethereum-1`): the router's
@@ -341,8 +343,13 @@ from the first block, the governor yields right after the deployment.
    (2, 4, 5, 11, 13) refuse any id but the epoch client's counterparty, a
    gno client id with the router client it is paired with, and the
    decision is spent if the epoch moved between the request and its
-   recording (ADR 0004). Then enable each denom with
-   `NewSetDenomRequest`. Before enabling a GRC20, review the token's code
+   recording (ADR 0004). The kind 4 carries the token's unit here (its
+   `shift`, ADR 0009), which the builder takes from the denom's
+   configuration, so it is refused for a token whose denom is not
+   configured yet. Until the kind 4 executes, Ethereum's limits for the
+   token are unset and it refuses every send and receive of it, so a send
+   from here meanwhile is refunded by its error acknowledgement: execute
+   the kind 4 promptly. Before enabling a GRC20, review the token's code
    and admin powers. Each transfer must move exactly the stated amount (no
    fee, tax or rounding), its balance queries must be truthful, and no
    balance may change on its own (no rebasing) or through a hook. Escrow
@@ -373,19 +380,13 @@ from the first block, the governor yields right after the deployment.
    - The unit is fixed by the denom's first configuration: check it during
      the 7 days before the enablement executes. A later request naming
      another unit is refused.
-   - **One unit must pass Ethereum's limits** for the token, which gno.land
-     cannot read: set by the kind 4 (`NewEthLimitsRequest`, in base units),
-     executed on Ethereum before the denom is enabled here, and kept so by
-     every later kind 4. For returns, `maxPerMessage` and `dayCap` must each
-     be at least one unit (10^shift), or no voucher can return. For
-     deposits, set `sendMin` to at least one unit, which refuses at the
-     source a deposit smaller than a unit (it would be refused here and
-     refunded after a round trip); and the interval from `sendMin` to
-     `sendMax` (0: no maximum), cut at 2^96 − 1 and at 2^63 − 1 units, must
-     contain a whole multiple of the unit. A deposit that is not a whole
-     number of units is refused with an error acknowledgement and refunded
-     in full on Ethereum.
-   - The monitors watch both conditions.
+   - **Ethereum keeps the same unit.** The kind 4 (`NewEthLimitsRequest`,
+     in base units) carries the shift from the denom's configuration, and
+     Ethereum's transfer app refuses a send of the token that is not a whole
+     unit (10^shift base units) before escrowing anything. It also spends
+     a kind 4 whose limits cannot pass one unit: `maxPerMessage` and
+     `dayCap` 0 (no receives) or at least one unit, and a send interval,
+     `sendMin` to `sendMax` (0: no maximum), that holds a whole unit.
 6. Once the channel is bound (never before: see step 4), a client of a
    route is replaced with `NewReplaceRouteRequest` (an Active
    Ethereum client that is no route's client yet, authenticating the route's

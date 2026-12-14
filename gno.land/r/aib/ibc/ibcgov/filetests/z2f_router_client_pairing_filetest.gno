@@ -96,6 +96,8 @@ func main(cur realm) {
 	local := client(cur, "gnoland-2") // ethereum-2, paired with the kind 10's new client
 	bare := client(cur, "")           // ethereum-3, no counterparty yet
 	execute(cur, govern(cur, ibcgov.NewEnrollRouteRequest(cross(cur), route, string(collector), bridge)))
+	// The kind 4 carries the token's unit on gno.land: its denom is configured first.
+	execute(cur, govern(cur, ibcgov.NewSetDenomRequest(cross(cur), route, a1, "mint", "4000", "10000", "10", "1", "0", "0", "4000", "", 6, 0)))
 	println("before the binding:", revive(func() { ibcgov.NewEthLimitsRequest(cross(cur), govRoute, "client-0", a1, "1", "1", "1", "0", "0") }))
 	execute(cur, govern(cur, ibcgov.NewBindGovernanceRequest(cross(cur), govRoute, route)))
 	println("epoch", ibcgov.Epoch(govRoute), "over", ibcgov.EpochClient(govRoute), "paired with", core.CounterpartyClientID(ibcgov.EpochClient(govRoute)))

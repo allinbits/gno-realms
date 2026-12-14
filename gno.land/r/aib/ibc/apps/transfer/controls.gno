@@ -123,6 +123,12 @@ type RouteView interface {
 	// such an address is never registered as an implementation (ADR pr6375
 	// §7.8).
 	IsFeeCollector(a address) bool
+	// TokenShift is the shift of the Ethereum token token (a lower-case
+	// address) on route: its unit on gno.land is 10^shift of its base units,
+	// which ibcgov puts in the token's Ethereum limits (kind 4), so the two
+	// chains' units are the same (ADR pr6375 §5.5). ok is false when the
+	// route configures no denom for token.
+	TokenShift(route, token string) (shift int, ok bool)
 }
 
 // Routes is the route topology, as the active implementation answers it

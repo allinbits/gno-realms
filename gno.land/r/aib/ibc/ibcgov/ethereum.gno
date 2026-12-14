@@ -1899,17 +1899,27 @@ func NewEthSeatsRequest(cur realm, route, changes string) Request {
 // NewEthLimitsRequest (kind 4) sets a token's limits on the route, named by
 // its router client clientID (currentRouterClient): per-message maximum,
 // day cap, refund cap, and for Ethereum-native tokens the send maximum and
-// minimum (0 unset), in base units as decimal digits. IBCAdmin applies a
-// pure lowering at recording, anything else after 7 days.
+// minimum (0 unset), in base units as decimal digits. The kind 4 also
+// carries the token's shift, its unit on gno.land (ADR pr6375 §5.5), which
+// this builder takes from the route's denom for the token
+// (transfer.Routes().TokenShift), so Ethereum's transfer app refuses a send
+// that is not a whole unit here: configure the denom on gno.land first. The
+// first build fixes a denom's unit at its first configuration. IBCAdmin
+// applies a pure tightening at recording (a coarser unit is one), anything
+// else after 7 days.
 func NewEthLimitsRequest(cur realm, route, clientID, token, maxPerMessage, dayCap, refundCap, sendMax, sendMin string) Request {
 	g := mustEnrolledGov(route)
 	p := ethRouteParams(g, KindLimits, clientID, currentRouterClient)
 	tok := mustEthAddr(token)
+	shift, ok := view().TokenShift(g.key, ethaddr.Address(tok).Lower())
+	if !ok {
+		panic("ibcgov: route " + g.key + " configures no denom for " + ethAddrText(tok) + " on gno.land: configure it first (its unit is the limits' shift)")
+	}
 	p.params = abi.Encode(abi.String(clientID), abi.Address(tok),
 		mustUint256("maxPerMessage", maxPerMessage), mustUint256("dayCap", dayCap), mustUint256("refundCap", refundCap),
-		mustUint256("sendMax", sendMax), mustUint256("sendMin", sendMin))
+		mustUint256("sendMax", sendMax), mustUint256("sendMin", sendMin), abi.Uint64(uint64(shift)))
 	text := "limits of " + ethAddrText(tok) + " on " + clientID + ": maxPerMessage=" + maxPerMessage + " dayCap=" + dayCap +
-		" refundCap=" + refundCap + " sendMax=" + sendMax + " sendMin=" + sendMin
+		" refundCap=" + refundCap + " sendMax=" + sendMax + " sendMin=" + sendMin + " shift=" + strconv.Itoa(shift)
 	return ethRequestP(cur, g, "limits", text, p)
 }
 

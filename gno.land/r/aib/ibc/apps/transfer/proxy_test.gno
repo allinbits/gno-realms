@@ -341,8 +341,10 @@ func (layoutRoutes) Client(route string) string {
 	}
 	return ""
 }
-func (layoutRoutes) Replaced(route string) []string { return []string{"client-1"} }
-func (layoutRoutes) HasRoutes() bool                { return true }
+func (layoutRoutes) Replaced(route string) []string             { return []string{"client-1"} }
+func (layoutRoutes) HasRoutes() bool                            { return true }
+func (layoutRoutes) TokenShift(route, token string) (int, bool) { return 0, false }
+
 func (layoutRoutes) IsFeeCollector(a address) bool {
 	return a == chain.PackageAddress(upgradeTestImplPath3)
 }

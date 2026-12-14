@@ -34,6 +34,7 @@ import (
 	"strings"
 
 	"gno.land/p/aib/encoding/ethaddr/v0"
+	"gno.land/p/aib/ibc/ics20/v0"
 
 	"gno.land/p/aib/ibc/ics20/govop/v0"
 	"gno.land/p/nt/avl/v0"
@@ -574,6 +575,25 @@ func (rt *Route) Protected() []string {
 		return false
 	})
 	return out
+}
+
+// TokenShift is the shift of the Ethereum token token on the route: its unit
+// here is 10^shift of its base units (ADR pr6375 §5.5), which Ethereum's
+// transfer app requires sends of it to be a whole number of (kind 4). A
+// gno-native denom's GnoVoucher (an unescrowed denom's Remote) has shift 0;
+// an Ethereum-native token has its minted denom's shift, the denom keyed by
+// its voucher's IBC denom on the route. ok is false when the route
+// configures no denom for token.
+func (rt *Route) TokenShift(token string) (shift int, ok bool) {
+	token = strings.ToLower(token)
+	if role, _ := rt.protected.Get(token).(string); role == RoleVoucherToken {
+		return 0, true
+	}
+	d := rt.Denom(ics20.NewDenom(token, ics20.NewHop("transfer", rt.Key)).IBCDenom())
+	if d == nil || d.Config.Kind != KindMint {
+		return 0, false
+	}
+	return d.Config.Shift, true
 }
 
 // protectToken protects a denom's voucher token on Ethereum.

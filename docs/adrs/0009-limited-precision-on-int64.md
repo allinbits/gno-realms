@@ -133,6 +133,22 @@ number of denoms left unresolved). Mirror decisions are stamped with
 shift 0, and the renders give a mirror's amount as a decimal string with
 shift 0 and each denom's mirrored balance beside its owned one.
 
+### 6. Ethereum keeps the same unit
+
+Ethereum's transfer app holds each token's unit on gno.land as the `shift` of
+its limits (kind 4, gno-eth-ibc `feat/wire-unit`), refuses a send of an
+Ethereum-native token that is not a whole multiple of 10^shift before
+escrowing anything, and spends limits that cannot pass one unit. The
+shift is never given by hand: `NewEthLimitsRequest` takes it from the route's
+denom for the token (`transfer.Routes().TokenShift`: a minted denom's shift,
+0 for a gno-native denom's GnoVoucher) and refuses a token gno.land does not
+configure, so a denom is configured here first and its kind 4 follows. A
+non-whole deposit no longer costs a round trip; gno.land's own refusal stays
+for anything Ethereum's check does not cover. A later change of precision
+keeps Ethereum's unit never finer than gno.land's: Ethereum first when the unit
+gets coarser (a higher shift tightens, applied at once), gno.land first when
+it gets finer (a lower shift loosens, after 7 days).
+
 ## Alternatives considered
 
 - **Keep `ibcgov` on the v0 controls types**, and state that a later
@@ -141,12 +157,17 @@ shift 0 and each denom's mirrored balance beside its owned one.
   epochs live in it.
 - **Round on receive and keep the remainder.** Rejected in §5.5: nothing is
   rounded on either chain; a non-whole receive is refunded in full.
+- **Leave Ethereum's contracts unchanged** and let a non-whole deposit bounce
+  (an error acknowledgement and a refund). Rejected by the owner (2026-12-15):
+  the send is refused at the source instead, with the unit governed by one
+  source, gno.land's configuration.
 - **Run the uint256 line on gnoland-1.** Needs #6387/#6388, which are for new
   chains only.
 
 ## Consequences
 
-- The wire, Ethereum's contracts, its escrow and the relayers are unchanged.
+- The wire, Ethereum's escrow and the relayers are unchanged; Ethereum's
+  transfer app gains the unit check and kind 4 its `shift`.
 - A later implementation can change a denom's precision (a second voucher and
   a holder's conversion) without a new proxy or governance realm; how is open
   question 15 of the gno ADR.

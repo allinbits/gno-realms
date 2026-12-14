@@ -3,6 +3,8 @@ package controls
 import (
 	"strings"
 	"testing"
+
+	"gno.land/p/aib/ibc/ics20/v0"
 )
 
 // A receive is taken in whole units only, within the route's bound and the
@@ -222,5 +224,30 @@ func TestLossesCountedPerDenom(t *testing.T) {
 		if tt.Unresolved() == 0 || !strings.Contains(js, want) {
 			t.Fatalf("route JSON lacks %s's %s", d, want)
 		}
+	}
+}
+
+// TokenShift is what Ethereum's limits take as the token's unit (ADR pr6375
+// §5.5): a minted denom's shift for an Ethereum-native token, keyed by its
+// voucher's IBC denom on the route; 0 for a gno-native denom's GnoVoucher;
+// none for a token the route does not configure.
+func TestTokenShift(t *testing.T) {
+	_, rt := newRoute(t)
+	m := mintCfg()
+	m.Decimals, m.Shift = 6, 12
+	const weth = "0x457df1a9866af7b6a78eeba9291fc3e58b4d864b"
+	voucher := ics20.NewDenom(weth, ics20.NewHop("transfer", rt.Key)).IBCDenom()
+	if _, ok := rt.TokenShift(weth); ok {
+		t.Fatal("a token the route does not configure")
+	}
+	if err := rt.SetDenom(voucher, m, t0, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	if s, ok := rt.TokenShift(weth); !ok || s != 12 {
+		t.Fatalf("WETH: %d %v", s, ok)
+	}
+	// ugnot's GnoVoucher, its Remote (gnot()), in any case.
+	if s, ok := rt.TokenShift("0x0000000000000000000000000000000000C0FFEE"); !ok || s != 0 {
+		t.Fatalf("a GnoVoucher: %d %v", s, ok)
 	}
 }

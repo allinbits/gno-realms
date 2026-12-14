@@ -179,6 +179,15 @@ func (rd Reader) Totals(route, denom string) (Totals, bool) {
 	return Totals{}, false
 }
 
+// TokenShift is the shift of the Ethereum token token on route
+// (Route.TokenShift).
+func (rd Reader) TokenShift(route, token string) (int, bool) {
+	if rt := rd.route(route); rt != nil {
+		return rt.TokenShift(token)
+	}
+	return 0, false
+}
+
 // Mirrored is a denom's balance of losses mirrored from Ethereum, in its
 // base units (ADR pr6375 §5.5).
 func (rd Reader) Mirrored(route, denom string) (Mirrored, bool) {
