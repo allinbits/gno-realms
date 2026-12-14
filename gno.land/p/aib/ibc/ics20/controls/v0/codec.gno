@@ -334,19 +334,25 @@ func (r *Registry) Check(op string, p Params) (queued bool, err error) {
 		}
 		// Only a mirror's amount, in Ethereum's base units, may pass int64.
 		mirror := (op == OpLoss && p.Chain == ChainEthereum) || (op == OpAccept && rt.Incident(p.Denom, p.Incident).Mirror)
-		if mirror {
-			w, err := wideOfDecimal(p.AmountDec)
-			if err != nil {
-				return false, err
-			}
-			// A mirrored loss is one packet's release: at most the route's
-			// bound, as RecordMirrorLoss requires; an acceptance may cover
-			// many.
-			if op == OpLoss && (w.isZero() || wireAbove(p.AmountDec, MaxWireAmount)) {
-				return false, errors.New("controls: a mirrored loss is a positive amount of at most " + MaxWireAmount + " base units, not " + p.AmountDec)
-			}
-		} else if p.AmountWide {
+		if !mirror && p.AmountWide {
 			return false, errors.New("controls: amount: " + p.AmountDec + " is above 2^63 - 1")
+		}
+		// A loss or an acceptance is checked as the operation itself checks
+		// it, against the records as they stand: refused when built and
+		// recorded, not spent after its delay.
+		var err error
+		switch {
+		case op == OpLoss && mirror:
+			_, err = rt.checkMirrorLoss(p.Key, p.Denom, p.AmountDec, p.Incident, p.Cause)
+		case op == OpLoss:
+			err = rt.checkLoss(p.Key, p.Denom, p.Amount, p.Chain, p.Incident, p.Cause)
+		case op == OpAccept && mirror:
+			_, err = rt.checkAcceptMirror(p.Denom, p.AmountDec, p.Incident)
+		case op == OpAccept:
+			err = rt.checkAccept(p.Denom, p.Amount, p.Incident)
+		}
+		if err != nil {
+			return false, err
 		}
 	case OpReduce:
 		if rt.claim(p.Key) == nil && rt.sweep(p.Key) == nil {

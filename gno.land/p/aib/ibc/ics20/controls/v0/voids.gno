@@ -539,6 +539,16 @@ func (rt *Route) PaySweeps(keys []string, to address, lock int64) ([]Payment, er
 // entry per packet. A loss Ethereum paid out is mirrored in its base units
 // (RecordMirrorLoss).
 func (rt *Route) RecordLoss(key, denom string, amount int64, chain, incident, cause string) error {
+	if err := rt.checkLoss(key, denom, amount, chain, incident, cause); err != nil {
+		return err
+	}
+	rt.addLoss(rt.Denom(denom), Loss{Key: key, Direction: DirRecv, Denom: denom, Amount: amount, Chain: chain, Incident: incident, Cause: cause})
+	return nil
+}
+
+// checkLoss is why RecordLoss would refuse, or nil; it changes nothing
+// (Check shares it, so the decision is refused when built and recorded).
+func (rt *Route) checkLoss(key, denom string, amount int64, chain, incident, cause string) error {
 	if _, _, ok := ParsePacketKey(key); !ok {
 		return errors.New("controls: not a packet key: " + key)
 	}
@@ -568,11 +578,7 @@ func (rt *Route) RecordLoss(key, denom string, amount int64, chain, incident, ca
 	if rt.LossBooked(DirRecv, key) {
 		return errors.New("controls: a loss of packet " + key + " is recorded already")
 	}
-	if err := rt.checkIncidentKind(denom, incident, false); err != nil {
-		return err
-	}
-	rt.addLoss(d, Loss{Key: key, Direction: DirRecv, Denom: denom, Amount: amount, Chain: chain, Incident: incident, Cause: cause})
-	return nil
+	return rt.checkIncidentKind(denom, incident, false)
 }
 
 // checkLossCause is why a recorded loss cannot name incident and cause, or
@@ -599,26 +605,11 @@ func checkLossCause(incident, cause string) error {
 // rounded to the denom's unit. It is booked in the denom's Mirrored balance
 // and under a mirror incident.
 func (rt *Route) RecordMirrorLoss(key, denom, base, incident, cause string) error {
-	if _, _, ok := ParsePacketKey(key); !ok {
-		return errors.New("controls: not a packet key: " + key)
+	amount, err := rt.checkMirrorLoss(key, denom, base, incident, cause)
+	if err != nil {
+		return err
 	}
 	d := rt.Denom(denom)
-	if d == nil {
-		return errors.New("controls: denom " + denom + " is not enabled on route " + rt.Key)
-	}
-	amount, err := wideOfDecimal(base)
-	if err != nil || amount.isZero() || wireAbove(base, MaxWireAmount) {
-		return errors.New("controls: a mirrored loss is a positive canonical decimal of at most " + MaxWireAmount + " base units, not " + base)
-	}
-	if err := checkLossCause(incident, cause); err != nil {
-		return err
-	}
-	if rt.LossBooked(DirSend, key) {
-		return errors.New("controls: a loss of packet " + key + " is recorded already")
-	}
-	if err := rt.checkIncidentKind(denom, incident, true); err != nil {
-		return err
-	}
 	it := rt.incident(denom, incident)
 	rt.losses.Set(lossID(DirSend, key), &Loss{Key: key, Direction: DirSend, Denom: denom, Base: base, Chain: ChainEthereum, Incident: incident, Cause: cause})
 	it.Booked, it.Mirror = true, true
@@ -631,22 +622,41 @@ func (rt *Route) RecordMirrorLoss(key, denom, base, incident, cause string) erro
 	return nil
 }
 
+// checkMirrorLoss is why RecordMirrorLoss would refuse, or nil with the
+// amount read; it changes nothing (Check shares it).
+func (rt *Route) checkMirrorLoss(key, denom, base, incident, cause string) (wide, error) {
+	if _, _, ok := ParsePacketKey(key); !ok {
+		return wide{}, errors.New("controls: not a packet key: " + key)
+	}
+	if rt.Denom(denom) == nil {
+		return wide{}, errors.New("controls: denom " + denom + " is not enabled on route " + rt.Key)
+	}
+	amount, err := wideOfDecimal(base)
+	if err != nil || amount.isZero() || wireAbove(base, MaxWireAmount) {
+		return wide{}, errors.New("controls: a mirrored loss is a positive canonical decimal of at most " + MaxWireAmount + " base units, not " + base)
+	}
+	if err := checkLossCause(incident, cause); err != nil {
+		return wide{}, err
+	}
+	if rt.LossBooked(DirSend, key) {
+		return wide{}, errors.New("controls: a loss of packet " + key + " is recorded already")
+	}
+	if err := rt.checkIncidentKind(denom, incident, true); err != nil {
+		return wide{}, err
+	}
+	return amount, nil
+}
+
 // AcceptMirror records an accepted deficit on a mirror incident (ADR pr6375
 // §5.5): base, in Ethereum's base units, exactly, at most what of the
 // incident's mirrored losses is unresolved.
 func (rt *Route) AcceptMirror(denom, base, incident string) error {
+	amount, err := rt.checkAcceptMirror(denom, base, incident)
+	if err != nil {
+		return err
+	}
 	d := rt.Denom(denom)
-	if d == nil {
-		return errors.New("controls: denom " + denom + " is not enabled on route " + rt.Key)
-	}
 	it := rt.incident(denom, incident)
-	if !it.Mirror {
-		return errors.New("controls: incident " + incident + " mirrors no loss paid on Ethereum: accept its deficit in the denom's unit")
-	}
-	amount, err := wideOfDecimal(base)
-	if err != nil || amount.isZero() || wideLess(it.Mirrored.unresolved, amount) {
-		return errors.New("controls: " + base + " is not within incident " + incident + "'s unresolved mirrored losses, " + it.Mirrored.Unresolved() + " base units")
-	}
 	defer rt.noteUnresolved(d, d.hasUnresolved())
 	m := &it.Mirrored
 	m.unresolved, m.accepted = wideMinus(m.unresolved, amount), widePlus(m.accepted, amount)
@@ -891,8 +901,17 @@ func (rt *Route) reduceSweep(key string, amount int64, incident string) error {
 // loss stays unrecovered (the supply identity still carries it); it only no
 // longer waits for a restoring decision.
 func (rt *Route) Accept(denom string, amount int64, incident string) error {
-	d := rt.Denom(denom)
-	if d == nil {
+	if err := rt.checkAccept(denom, amount, incident); err != nil {
+		return err
+	}
+	rt.accept(denom, incident, amount)
+	return nil
+}
+
+// checkAccept is why Accept would refuse, or nil; it changes nothing (Check
+// shares it).
+func (rt *Route) checkAccept(denom string, amount int64, incident string) error {
+	if rt.Denom(denom) == nil {
 		return errors.New("controls: denom " + denom + " is not enabled on route " + rt.Key)
 	}
 	if incident == "" {
@@ -904,6 +923,22 @@ func (rt *Route) Accept(denom string, amount int64, incident string) error {
 	if amount <= 0 || amount > rt.unresolvedOf(denom, incident) {
 		return ufmt.Errorf("controls: %d is not within incident %s's unresolved losses", amount, incident)
 	}
-	rt.accept(denom, incident, amount)
 	return nil
+}
+
+// checkAcceptMirror is why AcceptMirror would refuse, or nil with the amount
+// read; it changes nothing (Check shares it).
+func (rt *Route) checkAcceptMirror(denom, base, incident string) (wide, error) {
+	if rt.Denom(denom) == nil {
+		return wide{}, errors.New("controls: denom " + denom + " is not enabled on route " + rt.Key)
+	}
+	it := rt.Incident(denom, incident)
+	if !it.Mirror {
+		return wide{}, errors.New("controls: incident " + incident + " mirrors no loss paid on Ethereum: accept its deficit in the denom's unit")
+	}
+	amount, err := wideOfDecimal(base)
+	if err != nil || amount.isZero() || wideLess(it.Mirrored.unresolved, amount) {
+		return wide{}, errors.New("controls: " + base + " is not within incident " + incident + "'s unresolved mirrored losses, " + it.Mirrored.Unresolved() + " base units")
+	}
+	return amount, nil
 }

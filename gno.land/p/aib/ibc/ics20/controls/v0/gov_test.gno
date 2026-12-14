@@ -255,6 +255,30 @@ func TestGovMirrorAmounts(t *testing.T) {
 	if _, e := read(OpAccept, accept.With(govop.Incident, "owned")); !strings.Contains(e, "above 2^63 - 1") {
 		t.Fatalf("an owned deficit past int64: %q", e)
 	}
+	// An acceptance is checked against the balance as AcceptMirror checks
+	// it: the exact unresolved mirrored balance passes, one more is refused
+	// when built, not spent after its delay; so for an owned incident.
+	if _, e := read(OpAccept, accept.With(govop.Amount, "1180591620717411303425")); !strings.Contains(e, "is not within incident m's unresolved mirrored losses") {
+		t.Fatalf("a mirror acceptance past its balance: %q", e)
+	}
+	if err := rt.RecordLoss(pk(5), "ibc/WBTC", 40, ChainGno, "owned", "collision"); err != nil {
+		t.Fatal(err)
+	}
+	ownedAccept := accept.With(govop.Incident, "owned")
+	if _, e := read(OpAccept, ownedAccept.With(govop.Amount, "40")); e != "" {
+		t.Fatalf("an owned acceptance of its balance: %q", e)
+	}
+	if _, e := read(OpAccept, ownedAccept.With(govop.Amount, "41")); !strings.Contains(e, "is not within incident owned's unresolved losses") {
+		t.Fatalf("an owned acceptance past its balance: %q", e)
+	}
+	// A loss is checked as the operation checks it too: a second loss of a
+	// packet is refused when built.
+	if _, e := read(OpLoss, mirror); !strings.Contains(e, "is recorded already") {
+		t.Fatalf("a second mirror of a packet: %q", e)
+	}
+	if _, e := read(OpLoss, owned.With(govop.Amount, "5").With(govop.Key, pk(5))); !strings.Contains(e, "is recorded already") {
+		t.Fatalf("a second loss of a packet: %q", e)
+	}
 	// No other operation takes an amount past int64.
 	credit := govop.New(govop.Route, rt.Key, govop.Key, pk(4), govop.Denom, "ibc/WBTC", govop.To, string(alice), govop.Amount, wei)
 	if _, err := FromGov(OpCredit, credit); err == nil || !strings.Contains(err.Error(), "above 2^63 - 1") {

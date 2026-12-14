@@ -221,10 +221,13 @@ func main(cur realm) {
 	execute(cur, govern(cur, ibcgov.NewRecordLossRequest(cross(cur), route, "ethereum-1/00000000000000000099", "ugnot", "100", "gno", "inc-2", "forged-delivery")))
 	println(totals(route))
 	// The forged receive voided above has its loss booked: a recorded loss of
-	// it is refused, so its payout is in the ledger once (Codex round 9 #3).
-	again := govern(cur, ibcgov.NewRecordLossRequest(cross(cur), route, controls.PacketKey(route, 1), "ugnot", "2500", "gno", "inc-2", "forged-delivery"))
-	execute(cur, again)
-	println("the voided receive's loss recorded again:", decided(again), "|", totals(route))
+	// it is refused, so its payout is in the ledger once (Codex round 9 #3),
+	// when the decision is built (the implementation checks a loss as it
+	// records one).
+	again := revive(func() {
+		ibcgov.NewRecordLossRequest(cross(cur), route, controls.PacketKey(route, 1), "ugnot", "2500", "gno", "inc-2", "forged-delivery")
+	})
+	println("the voided receive's loss recorded again:", again, "|", totals(route))
 	execute(cur, govern(cur, ibcgov.NewReduceRequest(cross(cur), route, controls.PacketKey(route, 4), "100", "inc-2")))
 	println("carol:", state(route, 4), "|", totals(route))
 
@@ -286,7 +289,7 @@ func main(cur realm) {
 // stale payment: no unpaid recapitalization 2 on route ethereum-1
 // owed 1500 withheld 0 swept 10 lost 2500 unrecovered 500 | mirrored lost 0 accepted 0 unresolved 0 | closed: false
 // owed 1500 withheld 0 swept 10 lost 2600 unrecovered 600 | mirrored lost 0 accepted 0 unresolved 0
-// the voided receive's loss recorded again: spent - spent: controls: receive ethereum-1/00000000000000000001 is represented here: void it as forged or settle it (action 5) | owed 1500 withheld 0 swept 10 lost 2600 unrecovered 600 | mirrored lost 0 accepted 0 unresolved 0
+// the voided receive's loss recorded again: ibcgov: controls: receive ethereum-1/00000000000000000001 is represented here: void it as forged or settle it (action 5) | owed 1500 withheld 0 swept 10 lost 2600 unrecovered 600 | mirrored lost 0 accepted 0 unresolved 0
 // carol: open paid 2500 of 3900 | owed 1400 withheld 0 swept 10 lost 2600 unrecovered 500 | mirrored lost 0 accepted 0 unresolved 0
 // sweep paid: true true
 // credit: spent - spent: packet ethereum-1/00000000000000000042 was never received

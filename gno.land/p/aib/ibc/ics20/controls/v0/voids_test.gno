@@ -735,6 +735,9 @@ func TestLossesNearMaximum(t *testing.T) {
 	if rt.ExposureClosed() || weth.Mirror.Unresolved() != "0" || weth.Mirror.Accepted() != "79228162519264337593543950335" || rt.UnresolvedDenoms() != 0 {
 		t.Fatalf("after accepting the mirror: closed %v, %s", rt.ExposureClosed(), weth.Mirror.Unresolved())
 	}
+	if m := rt.Incident("ibc/WETH", "inc").Mirrored; m.Lost() != "79228162519264337593543950335" || m.Accepted() != m.Lost() || m.Unresolved() != "0" {
+		t.Fatalf("the incident's mirrored balance: %s %s %s", m.Lost(), m.Accepted(), m.Unresolved())
+	}
 }
 
 // Batch losses never wrap: four or five paid claims of 2^62 voided together
@@ -1484,9 +1487,37 @@ func TestReopenAcceptsMirrors(t *testing.T) {
 		weth.Mirror.Accepted() != MaxWireAmount || weth.Mirror.HasUnresolved() {
 		t.Fatalf("ugnot %+v mirrored %s/%s, weth mirrored %s", ugnot.Totals, ugnot.Mirror.Accepted(), ugnot.Mirror.Unresolved(), weth.Mirror.Accepted())
 	}
-	for _, inc := range []string{"m-1", "a-late"} {
-		if it := rt.Incident("ugnot", inc); it.Mirrored.HasUnresolved() || it.OpenUnresolved != 0 {
-			t.Fatalf("incident %s left: %+v", inc, it)
+	for inc, want := range map[string]string{"m-1": wei, "a-late": "7"} {
+		m := rt.Incident("ugnot", inc).Mirrored
+		if m.Lost() != want || m.Accepted() != want || m.Unresolved() != "0" {
+			t.Fatalf("incident %s: lost %s accepted %s unresolved %s", inc, m.Lost(), m.Accepted(), m.Unresolved())
 		}
+	}
+	if m := rt.Incident("ibc/WETH", "m-2").Mirrored; m.Lost() != MaxWireAmount || m.Accepted() != MaxWireAmount || m.Unresolved() != "0" {
+		t.Fatalf("incident m-2: %s %s %s", m.Lost(), m.Accepted(), m.Unresolved())
+	}
+}
+
+// A mirror partly accepted by decision, then reopened: the reopening accepts
+// the rest, and the incident's and the denom's balances add up exactly.
+func TestMirrorPartlyAcceptedThenReopened(t *testing.T) {
+	r, rt := newRoute(t)
+	if err := rt.RecordMirrorLoss(pk(1), "ugnot", "1180591620717411303424", "m", "collision"); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.AcceptMirror("ugnot", "1000000000000000000000", "m"); err != nil {
+		t.Fatal(err)
+	}
+	m := rt.Incident("ugnot", "m").Mirrored
+	if m.Lost() != "1180591620717411303424" || m.Accepted() != "1000000000000000000000" || m.Unresolved() != "180591620717411303424" {
+		t.Fatalf("after the decision: %s %s %s", m.Lost(), m.Accepted(), m.Unresolved())
+	}
+	replaceReady(r, "ethereum-1", "ethereum-2", 0, 1000)
+	if n, done, err := rt.Reopen(); err != nil || !done || n != 1 {
+		t.Fatalf("reopen: %d %v %v", n, done, err)
+	}
+	m, d := rt.Incident("ugnot", "m").Mirrored, rt.Denom("ugnot").Mirror
+	if m.Accepted() != "1180591620717411303424" || m.Unresolved() != "0" || d.Accepted() != m.Accepted() || d.Lost() != m.Lost() || d.HasUnresolved() || rt.ExposureClosed() {
+		t.Fatalf("after the reopening: incident %s/%s, denom %s/%s", m.Accepted(), m.Unresolved(), d.Accepted(), d.Unresolved())
 	}
 }

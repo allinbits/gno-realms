@@ -265,7 +265,7 @@ func main(cur realm) {
 	// Governance amounts are decimal strings in the denom's unit, and a
 	// decision with amounts names that unit: the implementation's stamp,
 	// taken when it is built (ADR pr6375 §5.5).
-	println(ibcgov.NewAcceptDeficitRequest(cross(cur), route, voucher, "5", "inc-1").Description())
+	println(ibcgov.NewCreditRequest(cross(cur), route, controls.PacketKey(route, 1), voucher, bob.String(), "5").Description())
 	println("an amount above int64:", try(func() {
 		ibcgov.NewCreditRequest(cross(cur), route, controls.PacketKey(route, 1), voucher, bob.String(), "9223372036854775808")
 	}))
@@ -274,18 +274,18 @@ func main(cur realm) {
 	}))
 	// The implementation checks the stamp again when the decision applies:
 	// one in another unit, or naming none, is refused.
-	p := controls.Params{Route: route, Denom: voucher, Amount: 5, Incident: "inc-1", Unit: voucher + "=9"}
-	unit, queued, refusal := transfer.GovCheck(controls.OpAccept, controls.Params{Route: route, Denom: voucher, Amount: 5, Incident: "inc-1"}.Gov(controls.OpAccept).Encode())
+	p := controls.Params{Route: route, Key: controls.PacketKey(route, 1), Denom: voucher, To: bob, Amount: 5, Unit: voucher + "=9"}
+	unit, queued, refusal := transfer.GovCheck(controls.OpCredit, controls.Params{Route: route, Key: controls.PacketKey(route, 1), Denom: voucher, To: bob, Amount: 5}.Gov(controls.OpCredit).Encode())
 	println("GovCheck: unit", unit, "queued", queued, "refusal", refusal)
 	// Recording asks GovCheck with the stamp the decision carries: one that
 	// no longer holds is refused there, which spends the decision.
-	_, _, refusal = transfer.GovCheck(controls.OpAccept, p.Gov(controls.OpAccept).Encode())
+	_, _, refusal = transfer.GovCheck(controls.OpCredit, p.Gov(controls.OpCredit).Encode())
 	println("GovCheck of a stamp that no longer holds:", refusal)
 	testing.SetRealm(testing.NewCodeRealm(ibcgov.PkgPath))
-	r1 := transfer.GovApply(cross(cur), controls.OpAccept, p.Gov(controls.OpAccept).Encode())
+	r1 := transfer.GovApply(cross(cur), controls.OpCredit, p.Gov(controls.OpCredit).Encode())
 	p.Unit = ""
 	testing.SetRealm(testing.NewCodeRealm(ibcgov.PkgPath))
-	r2 := transfer.GovApply(cross(cur), controls.OpAccept, p.Gov(controls.OpAccept).Encode())
+	r2 := transfer.GovApply(cross(cur), controls.OpCredit, p.Gov(controls.OpCredit).Encode())
 	testing.SetRealm(testing.NewCodeRealm("gno.land/r/aib/main"))
 	println("applied in another unit:", r1)
 	println("applied naming no unit:", r2)
@@ -1435,7 +1435,7 @@ func main(cur realm) {
 // send of 01 vouchers: amount "01" is not a positive canonical decimal
 // send record's shift: true
 // bob's vouchers after the refund: 1499000
-// accept a deficit of 5 ibc/2495500BDD01666856D26EE034DB2F940FD4DA91239F4D5C7AE1E9D07538CFFE on route ethereum-1 (incident inc-1) [unit ibc/2495500BDD01666856D26EE034DB2F940FD4DA91239F4D5C7AE1E9D07538CFFE=12]
+// credit 5 ibc/2495500BDD01666856D26EE034DB2F940FD4DA91239F4D5C7AE1E9D07538CFFE to g1vfhkyh6lta047h6lta047h6lta047h6l03vdhu for packet ethereum-1/00000000000000000001 on route ethereum-1 [unit ibc/2495500BDD01666856D26EE034DB2F940FD4DA91239F4D5C7AE1E9D07538CFFE=12]
 // an amount above int64: ibcgov: controls: amount: 9223372036854775808 is above 2^63 - 1
 // not canonical: ibcgov: an accepted deficit's amount is a positive canonical decimal, not "05"
 // GovCheck: unit ibc/2495500BDD01666856D26EE034DB2F940FD4DA91239F4D5C7AE1E9D07538CFFE=12 queued false refusal
