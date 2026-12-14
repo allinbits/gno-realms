@@ -308,6 +308,9 @@ func (l *routes) GovCheck(op string, params []byte) (unit string, queued bool, r
 	return unit, queued, refusal
 }
 
+// Routes is the route topology the proxy hands the governance realm.
+func (l *routes) Routes() transfer.RouteView { return l.reader() }
+
 // GovApply applies a governance operation decided by ibcgov (the proxy
 // checked the caller). It re-checks the parameters against the live state,
 // the unit stamp they carry included, and returns why it refuses, which

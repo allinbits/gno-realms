@@ -171,7 +171,11 @@ func setTime(t time.Time) {
 
 // A settlement names a sequence once per direction (Codex round 13 #3):
 // outbound send 7 and inbound receive 7 settle together, in both builders;
-// the same sequence twice in one direction is refused.
+// the same sequence twice in one direction is refused. The gno builder's
+// syntax takes the first and last lists; the transfer implementation then
+// refuses them because this route holds no record of send 7, as it refuses
+// every item naming no record (GovCheck), while a sequence named twice is
+// refused by the syntax before any record is looked up.
 func main(cur realm) {
 	route := setupRoute(cur)
 	b := core.CreateClient(cross(cur), ethtesting.ClientState(), ethtesting.ConsensusState())
@@ -185,7 +189,7 @@ func main(cur realm) {
 }
 
 // Output:
-// 7:1:1000,7:5:2500: true true undefined
+// 7:1:1000,7:5:2500: false true ibcgov: controls: item 0: no send record for ethereum-1/00000000000000000007
 // 7:1:1000,7:2:0: false false ibcgov: not a settlement item, or a sequence named twice in its direction: 7:2:0
 // 7:5:1,7:5:2: false false ibcgov: not a settlement item, or a sequence named twice in its direction: 7:5:2
-// 7:4:5,8:5:1,8:3:0: true true undefined
+// 7:4:5,8:5:1,8:3:0: false true ibcgov: controls: item 0: no send record for ethereum-1/00000000000000000007

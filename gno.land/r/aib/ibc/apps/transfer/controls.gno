@@ -117,16 +117,22 @@ type RouteView interface {
 	Client(route string) string
 	// Replaced lists the clients replacements retired from route.
 	Replaced(route string) []string
+	// HasRoutes reports whether any route is enrolled.
+	HasRoutes() bool
 }
 
-// Routes is the active implementation's route topology, nil when it keeps
-// no route controls.
+// Routes is the route topology, as the active implementation answers it
+// (ControlsLogic.Routes), whatever its state layout; nil when it keeps no
+// route controls.
 func Routes() RouteView {
-	v, ok := store.ExtView("controls").(RouteView)
+	if impl == nil {
+		return nil
+	}
+	c, ok := impl.(ControlsLogic)
 	if !ok {
 		return nil
 	}
-	return v
+	return c.Routes()
 }
 
 // ExtView returns the read-only view of an implementation's extension state

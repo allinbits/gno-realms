@@ -101,6 +101,8 @@ type ControlsLogic interface {
 	// GovCheck validates a governance operation without applying it: see
 	// the proxy's GovCheck. Read-only.
 	GovCheck(op string, params []byte) (unit string, queued bool, refusal string)
+	// Routes is the route topology (the proxy's Routes), read only.
+	Routes() RouteView
 }
 
 var (
@@ -325,7 +327,7 @@ func controlsContinuity(keepsControls bool) string {
 	if keepsControls {
 		return ""
 	}
-	if rd, ok := store.ExtView("controls").(interface{ HasRoutes() bool }); ok && rd.HasRoutes() {
+	if rv := Routes(); rv != nil && rv.HasRoutes() {
 		return "transfer: an implementation without the route controls cannot replace them once a route has them"
 	}
 	return ""

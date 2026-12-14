@@ -252,3 +252,79 @@ func TestVoucherDecimalsFixed(cur realm, t *testing.T) {
 	uassert.Equal(t, 6, store.VoucherToken(d).GetDecimals())
 	uassert.PanicsContains(t, cur, "negative decimals", func() { store.GetOrCreateVoucher(0, cur, "0xother", d+"x", -1) })
 }
+
+// layoutTestLogic stands for a later controls implementation that keeps its
+// state under another layout: no "controls" extension at all.
+type layoutTestLogic struct {
+	*upgradeTestLogic
+}
+
+func newLayoutTestLogic(s Store) Logic {
+	return &layoutTestLogic{&upgradeTestLogic{store: s, version: "vtest"}}
+}
+
+func (l *layoutTestLogic) Claim(_ int, rlm realm, clientID, denom string, n int) int        { return 0 }
+func (l *layoutTestLogic) ClaimRefunds(_ int, rlm realm, clientID, denom string, n int) int { return 0 }
+func (l *layoutTestLogic) ProveOutcome(_ int, rlm realm, packet types.Packet, proofHeight types.Height, receiptProof, ackProof []byte) {
+}
+func (l *layoutTestLogic) ContinueReopen(_ int, rlm realm, route string) bool            { return true }
+func (l *layoutTestLogic) PrepareReplacement(_ int, rlm realm, route string, n int) bool { return true }
+func (l *layoutTestLogic) Recapitalize(_ int, rlm realm, sent []chain.Coin, route string, id int64) {
+}
+func (l *layoutTestLogic) GovApply(_ int, rlm realm, op string, params []byte) string { return "" }
+func (l *layoutTestLogic) GovCheck(op string, params []byte) (string, bool, string) {
+	return "", false, ""
+}
+func (l *layoutTestLogic) Routes() RouteView { return layoutRoutes{} }
+
+// layoutRoutes is one route, "route-1", now over "client-2", which replaced
+// "client-1".
+type layoutRoutes struct{}
+
+func (layoutRoutes) RouteOf(c string) string {
+	if c == "client-2" {
+		return "route-1"
+	}
+	return ""
+}
+
+func (layoutRoutes) RetiredRouteOf(c string) string {
+	if c == "client-1" {
+		return "route-1"
+	}
+	return ""
+}
+
+func (layoutRoutes) Client(route string) string {
+	if route == "route-1" {
+		return "client-2"
+	}
+	return ""
+}
+func (layoutRoutes) Replaced(route string) []string { return []string{"client-1"} }
+func (layoutRoutes) HasRoutes() bool                { return true }
+
+// The governance realm's route topology is the installed implementation's
+// answer, whatever its layout: the proxy does not read an extension of its
+// own (ADR pr6375 §5.5), and the continuity check reads the same answer.
+func TestRoutesAskTheImplementation(cur realm, t *testing.T) {
+	resetUpgradeState()
+	defer resetUpgradeState()
+
+	uassert.True(t, Routes() == nil, "no implementation, no routes")
+	registerAs(cur, upgradeTestImplPath, newUpgradeTestLogic)
+	uassert.True(t, Routes() == nil, "an implementation without the controls has no routes")
+
+	registerAs(cur, upgradeTestImplPath2, newLayoutTestLogic)
+	testing.SetRealm(testing.NewCodeRealm(IBCGovPath))
+	UpdateImpl(cross(cur), upgradeTestImplPath2)
+	uassert.True(t, ExtView("controls") == nil, "the stand-in keeps no controls extension")
+	rv := Routes()
+	uassert.True(t, rv != nil)
+	uassert.Equal(t, "route-1", rv.RouteOf("client-2"))
+	uassert.Equal(t, "route-1", rv.RetiredRouteOf("client-1"))
+	uassert.Equal(t, "client-2", rv.Client("route-1"))
+	// Its routes hold the controls in place: a version without them is
+	// refused.
+	uassert.True(t, strings.Contains(controlsContinuity(false), "cannot replace them once a route has them"))
+}

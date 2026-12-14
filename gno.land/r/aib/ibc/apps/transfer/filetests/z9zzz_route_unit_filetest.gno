@@ -269,6 +269,10 @@ func main(cur realm) {
 	p := controls.Params{Route: route, Denom: voucher, Amount: 5, Incident: "inc-1", Unit: voucher + "=9"}
 	unit, queued, refusal := transfer.GovCheck(controls.OpAccept, controls.Params{Route: route, Denom: voucher, Amount: 5, Incident: "inc-1"}.Gov(controls.OpAccept).Encode())
 	println("GovCheck: unit", unit, "queued", queued, "refusal", refusal)
+	// Recording asks GovCheck with the stamp the decision carries: one that
+	// no longer holds is refused there, which spends the decision.
+	_, _, refusal = transfer.GovCheck(controls.OpAccept, p.Gov(controls.OpAccept).Encode())
+	println("GovCheck of a stamp that no longer holds:", refusal)
 	testing.SetRealm(testing.NewCodeRealm(ibcgov.PkgPath))
 	r1 := transfer.GovApply(cross(cur), controls.OpAccept, p.Gov(controls.OpAccept).Encode())
 	p.Unit = ""
@@ -1411,6 +1415,7 @@ func main(cur realm) {
 // an amount above int64: ibcgov: controls: amount: 9223372036854775808 is above 2^63 - 1
 // not canonical: ibcgov: an accepted deficit's amount is a positive canonical decimal, not "05"
 // GovCheck: unit ibc/2495500BDD01666856D26EE034DB2F940FD4DA91239F4D5C7AE1E9D07538CFFE=12 queued false refusal
+// GovCheck of a stamp that no longer holds: the decision's amounts are in (ibc/2495500BDD01666856D26EE034DB2F940FD4DA91239F4D5C7AE1E9D07538CFFE=9), the route counts them in (ibc/2495500BDD01666856D26EE034DB2F940FD4DA91239F4D5C7AE1E9D07538CFFE=12)
 // applied in another unit: the decision's amounts are in (ibc/2495500BDD01666856D26EE034DB2F940FD4DA91239F4D5C7AE1E9D07538CFFE=9), the route counts them in (ibc/2495500BDD01666856D26EE034DB2F940FD4DA91239F4D5C7AE1E9D07538CFFE=12)
 // applied naming no unit: the decision's amounts are in no unit, the route counts them in (ibc/2495500BDD01666856D26EE034DB2F940FD4DA91239F4D5C7AE1E9D07538CFFE=12)
 // 2 WETH to alice: success ack

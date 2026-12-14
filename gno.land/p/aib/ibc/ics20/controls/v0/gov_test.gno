@@ -137,6 +137,13 @@ func TestGovCheck(t *testing.T) {
 		{OpRevokeRecap, Params{ID: 1}, "no unpaid recapitalization 1"},
 		{OpReopen, Params{}, "is not closed"},
 		{OpSettle, Params{Client: "ethereum-9"}, "no client a replacement retired"},
+		// A reference that does not resolve is refused before a stamp is
+		// given: every amount gets its unit.
+		{OpCredit, Params{Denom: "ibc/NONE"}, "does not configure ibc/NONE"},
+		{OpLoss, Params{Denom: "ibc/NONE"}, "does not configure ibc/NONE"},
+		{OpRecapitalize, Params{Denom: "ibc/NONE"}, "does not configure ibc/NONE"},
+		{OpAccept, Params{Denom: "ibc/NONE"}, "does not configure ibc/NONE"},
+		{OpReduce, Params{Key: pk(2)}, "no claim or sweep entry " + pk(2)},
 	}
 	for _, c := range refusals {
 		if _, e := check(c.op, c.p); !strings.Contains(e, c.want) {
@@ -153,9 +160,7 @@ func TestGovCheck(t *testing.T) {
 		{OpCredit, Params{Denom: "ibc/WBTC"}, "ibc/WBTC=12"},
 		{OpAccept, Params{Denom: "ugnot"}, "ugnot=0"},
 		{OpReduce, Params{Key: pk(1)}, "ibc/WBTC=12"},
-		{OpReduce, Params{Key: pk(2)}, ""},
 		{OpDenom, Params{Denom: "ibc/NEW", Config: m}, "ibc/NEW=12"},
-		{OpCredit, Params{Denom: "ibc/NONE"}, "ibc/NONE=0"},
 		{OpSweep, Params{Keys: []string{pk(1)}}, ""},
 	}
 	for _, c := range units {
@@ -163,6 +168,28 @@ func TestGovCheck(t *testing.T) {
 		if got := rt.Unit(c.op, c.p); got != c.want {
 			t.Errorf("%s unit: %q, want %q", c.op, got, c.want)
 		}
+	}
+	// A settlement item names a record: a send, or for action 5 a booked
+	// receive.
+	if err := replaceReady(r, rt.Key, "ethereum-2", 0, 2); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		it   SettleItem
+		want string
+	}{
+		{SettleItem{Seq: 99, Action: SettlePay}, "item 0: no send record for " + pk(99)},
+		{SettleItem{Seq: 99, Action: SettleForgedReceive, Amount: 1}, "item 0: no receive of " + pk(99) + " booked"},
+	} {
+		if _, e := check(OpSettle, Params{Client: "ethereum-1", Items: []SettleItem{c.it}}); !strings.Contains(e, c.want) {
+			t.Errorf("settle %+v: %q, want %q", c.it, e, c.want)
+		}
+	}
+	if _, e := check(OpSettle, Params{Client: "ethereum-1", Items: []SettleItem{{Seq: 1, Action: SettleForgedReceive, Amount: 1}}}); e != "" {
+		t.Errorf("settle of a booked receive: %q", e)
+	}
+	if u := rt.Unit(OpSettle, Params{Client: "ethereum-1", Items: []SettleItem{{Seq: 1, Action: SettleForgedReceive}}}); u != "ibc/WBTC=12" {
+		t.Errorf("settle unit: %q", u)
 	}
 	// Nothing changed.
 	if d := rt.Denom("ibc/WBTC"); d.Config != m {

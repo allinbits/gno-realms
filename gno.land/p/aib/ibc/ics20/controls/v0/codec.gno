@@ -218,9 +218,9 @@ func contains(list []string, s string) bool {
 // gno.land amount in a decision names its unit): the denoms they are counted
 // in, each with its shift, as "denom=shift" sorted and comma-separated; ""
 // for an operation without amounts. A denom of the route takes its
-// configured shift; a denom the route does not configure takes the one the
-// operation configures (OpDenom), otherwise 0. A record the operation names
-// that does not exist adds nothing: the operation is refused anyway.
+// configured shift; a denom the route does not configure yet takes the one
+// the operation configures (OpDenom). Every other reference resolves, or
+// Check refuses the operation before a stamp is given.
 func (rt *Route) Unit(op string, p Params) string {
 	set := map[string]bool{}
 	add := func(denom string) {
@@ -254,11 +254,9 @@ func (rt *Route) Unit(op string, p Params) string {
 	}
 	var out []string
 	for denom := range set {
-		shift := 0
+		shift := p.Config.Shift // OpDenom's own, for a denom not configured yet
 		if d := rt.Denom(denom); d != nil {
 			shift = d.Config.Shift
-		} else if op == OpDenom {
-			shift = p.Config.Shift
 		}
 		out = append(out, denom+"="+strconv.Itoa(shift))
 	}
@@ -293,6 +291,15 @@ func (r *Registry) Check(op string, p Params) (queued bool, err error) {
 			return false, ufmt.Errorf("controls: a denom's unit is fixed by its first configuration: decimals %d, shift %d", old.Decimals, old.Shift)
 		}
 		return Loosens(old, p.Config), nil
+	case OpCredit, OpLoss, OpRecapitalize, OpAccept:
+		// Its amount is in the denom's unit, which the route must know.
+		if rt.Denom(p.Denom) == nil {
+			return false, errors.New("controls: route " + rt.Key + " does not configure " + p.Denom)
+		}
+	case OpReduce:
+		if rt.claim(p.Key) == nil && rt.sweep(p.Key) == nil {
+			return false, errors.New("controls: no claim or sweep entry " + p.Key)
+		}
 	case OpVoid:
 		for _, k := range p.Keys {
 			if !rt.Voidable(k, p.Forged) {
@@ -316,6 +323,17 @@ func (r *Registry) Check(op string, p Params) (queued bool, err error) {
 	case OpSettle:
 		if r.RetiredRouteOf(p.Client) != rt.Key {
 			return false, errors.New("controls: " + p.Client + " is no client a replacement retired from route " + rt.Key)
+		}
+		// Every item names a record, whose denom gives its amount's unit.
+		for i, it := range p.Items {
+			key := PacketKey(p.Client, it.Seq)
+			if it.Action == SettleForgedReceive {
+				if rt.claim(key) == nil && rt.sweep(key) == nil {
+					return false, ufmt.Errorf("controls: item %d: no receive of %s booked", i, key)
+				}
+			} else if rt.send(key) == nil {
+				return false, ufmt.Errorf("controls: item %d: no send record for %s", i, key)
+			}
 		}
 	}
 	return false, nil
