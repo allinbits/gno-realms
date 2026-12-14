@@ -1479,6 +1479,11 @@ func TestReopenAcceptsMirrors(t *testing.T) {
 		total += a
 	}
 	ugnot, weth := rt.Denom("ugnot"), rt.Denom("ibc/WETH")
+	// Mirrors stay unrecovered after their acceptance: both denoms count,
+	// ugnot once for its two kinds of loss.
+	if rt.UnrecoveredDenoms() != 2 {
+		t.Fatalf("unrecovered denoms after the reopening: %d", rt.UnrecoveredDenoms())
+	}
 	if total != int64(n+3) || rt.IsClosed() || rt.ExposureClosed() || rt.UnresolvedDenoms() != 0 {
 		t.Fatalf("accepted %d incidents of %d, closed %v, exposure closed %v, unresolved denoms %d", total, n+3, rt.IsClosed(), rt.ExposureClosed(), rt.UnresolvedDenoms())
 	}
@@ -1508,6 +1513,9 @@ func TestMirrorPartlyAcceptedThenReopened(t *testing.T) {
 	if err := rt.AcceptMirror("ugnot", "1000000000000000000000", "m"); err != nil {
 		t.Fatal(err)
 	}
+	if rt.UnrecoveredDenoms() != 1 || rt.UnresolvedDenoms() != 1 {
+		t.Fatalf("a mirrored loss alone: unrecovered %d, unresolved %d", rt.UnrecoveredDenoms(), rt.UnresolvedDenoms())
+	}
 	m := rt.Incident("ugnot", "m").Mirrored
 	if m.Lost() != "1180591620717411303424" || m.Accepted() != "1000000000000000000000" || m.Unresolved() != "180591620717411303424" {
 		t.Fatalf("after the decision: %s %s %s", m.Lost(), m.Accepted(), m.Unresolved())
@@ -1519,5 +1527,8 @@ func TestMirrorPartlyAcceptedThenReopened(t *testing.T) {
 	m, d := rt.Incident("ugnot", "m").Mirrored, rt.Denom("ugnot").Mirror
 	if m.Accepted() != "1180591620717411303424" || m.Unresolved() != "0" || d.Accepted() != m.Accepted() || d.Lost() != m.Lost() || d.HasUnresolved() || rt.ExposureClosed() {
 		t.Fatalf("after the reopening: incident %s/%s, denom %s/%s", m.Accepted(), m.Unresolved(), d.Accepted(), d.Unresolved())
+	}
+	if rt.UnrecoveredDenoms() != 1 || rt.UnresolvedDenoms() != 0 {
+		t.Fatalf("after the reopening: unrecovered %d, unresolved %d", rt.UnrecoveredDenoms(), rt.UnresolvedDenoms())
 	}
 }

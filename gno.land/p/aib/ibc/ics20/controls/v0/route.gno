@@ -854,7 +854,9 @@ func (rt *Route) Unresolved() int64 {
 func (rt *Route) UnrecoveredDenoms() int {
 	n := 0
 	rt.denoms.Iterate("", "", func(_ string, v any) bool {
-		if v.(*Denom).Totals.Unrecovered() > 0 {
+		// A mirror is never recovered (only accepted), so a mirrored loss
+		// keeps its denom unrecovered; a denom with both kinds counts once.
+		if d := v.(*Denom); d.Totals.Unrecovered() > 0 || !d.Mirror.lost.isZero() {
 			n++
 		}
 		return false
