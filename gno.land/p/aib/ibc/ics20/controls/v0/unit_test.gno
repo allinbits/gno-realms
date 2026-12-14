@@ -217,6 +217,17 @@ func TestLossesCountedPerDenom(t *testing.T) {
 	if rt.UnresolvedDenoms() != 1 || walk() != 1 {
 		t.Fatalf("after accepting WETH: counter %d, walk %d", rt.UnresolvedDenoms(), walk())
 	}
+	// The count is the counter itself, never a walk of the denoms, whose
+	// cost would grow with every denom of the route and could stop the
+	// reopening (both reopening paths read it): a counter set apart from
+	// the walk shows which one is read, through the route and the reader.
+	rt.unresolvedDenoms = 1000
+	viaReader := NewRegistry()
+	viaReader.routes.Set(rt.Key, rt)
+	if rt.UnresolvedDenoms() != 1000 || viaReader.ReadOnly().(Reader).UnresolvedDenoms(rt.Key) != 1000 || walk() != 1 {
+		t.Fatalf("UnresolvedDenoms does not read the counter: %d", rt.UnresolvedDenoms())
+	}
+	rt.unresolvedDenoms = 1
 	if err := rt.RecordLoss(pk(4), "ibc/WETH", 3, ChainGno, "inc", "collision"); err != nil {
 		t.Fatal(err)
 	}
