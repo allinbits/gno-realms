@@ -6,26 +6,33 @@ import (
 	"strings"
 
 	"gno.land/p/aib/encoding/ethaddr/v0"
-	"gno.land/p/aib/ibc/ics20/controls/v0"
+	"gno.land/p/aib/ibc/ics20/govop/v0"
 	"gno.land/p/aib/ibc/ics20/v0"
 	"gno.land/r/aib/ibc/apps/transfer"
 	"gno.land/r/aib/ibc/core"
 )
 
 // The builders of the Ethereum route controls kept by the transfer app (ADR
-// pr6375 §7.1, §7.8, §7.9, §7.12, §7.13). Each applies through
-// transfer.GovApply, which re-checks the parameters against the live state
-// and refuses (the decision is spent) rather than panics. Delays: enrolling a
+// pr6375 §7.1, §7.8, §7.9, §7.12, §7.13). This realm depends on no transfer
+// implementation's types (ADR pr6375 §5.5): it hands the transfer proxy an
+// operation's parameters as named string fields (gno.land/p/aib/ibc/ics20/
+// govop/v0), amounts as canonical decimal strings, and reads the route
+// topology through transfer.Routes. The installed implementation validates
+// every operation, through transfer.GovCheck, when the decision is built (a
+// refusal panics) and when it is recorded (a refusal spends it), says when a
+// denom change must wait, and gives the unit stamp of its amounts, recorded
+// with the decision; transfer.GovApply re-checks everything, the stamp
+// included, and refuses (the decision is spent) rather than panics. Delays: enrolling a
 // route, a new denom, raising a limit, a new fee collector, unrefusing
 // recipients, credits, sweep payments, losses, recapitalizations, reductions,
 // accepted deficits, reconciliation settlements and route replacements wait 7
 // days; lowering a limit, refusing recipients, a void of packets a guardian
 // named and a restore of withheld claims apply at once.
 
-// view is the transfer app's controls, read only.
-func view() controls.Reader {
-	rd, ok := transfer.ExtView("controls").(controls.Reader)
-	if !ok {
+// view is the transfer app's route topology.
+func view() transfer.RouteView {
+	rd := transfer.Routes()
+	if rd == nil {
 		panic("ibcgov: the transfer app keeps no route controls (install transfer impl/controls/v0 first)")
 	}
 	return rd
@@ -34,7 +41,7 @@ func view() controls.Reader {
 // routeParams is a decision applied through transfer.GovApply.
 type routeParams struct {
 	op string
-	p  controls.Params
+	p  govop.Params
 	// enrolment and replacement also change this realm's records.
 	enroll  bool
 	replace string // the old client a replacement retires
@@ -44,15 +51,17 @@ type routeParams struct {
 // function is flagged: a sweep payment under a payouts flag, a settlement
 // paying refunds under a refunds hold.
 func (p *routeParams) deferredBy() string {
+	route := p.p.Str(govop.Route)
 	switch p.op {
-	case controls.OpSweep:
-		if Flagged(p.p.Route, FnPayouts) {
-			return "the payouts of route " + p.p.Route + " are flagged"
+	case govop.OpSweep:
+		if Flagged(route, FnPayouts) {
+			return "the payouts of route " + route + " are flagged"
 		}
-	case controls.OpSettle:
-		for _, it := range p.p.Items {
-			if it.Action == controls.SettlePay && it.Amount > 0 && Flagged(p.p.Route, FnRefunds) {
-				return "the refunds of route " + p.p.Route + " are held"
+	case govop.OpSettle:
+		for _, it := range govop.List(p.p.Str(govop.Items)) {
+			// action 1 (a genuine refund) with an amount above 0 pays.
+			if f := strings.Split(it, ":"); len(f) == 3 && f[1] == "1" && f[2] != "0" && Flagged(route, FnRefunds) {
+				return "the refunds of route " + route + " are held"
 			}
 		}
 	}
@@ -60,48 +69,50 @@ func (p *routeParams) deferredBy() string {
 }
 
 func (p *routeParams) apply(cur realm, t int64) (string, string) {
-	if p.op == controls.OpCredit || p.op == controls.OpSweep {
+	route, client := p.p.Str(govop.Route), p.p.Str(govop.Client)
+	if p.op == govop.OpCredit || p.op == govop.OpSweep {
 		// An implementation registered during the delay is a bridge realm
 		// too (mustPayee).
-		if b := BridgeRealm(p.p.To); b != "" {
-			return "", "the payee " + string(p.p.To) + " is a realm of the bridge (" + b + ")"
+		to := p.p.Str(govop.To)
+		if b := BridgeRealm(address(to)); b != "" {
+			return "", "the payee " + to + " is a realm of the bridge (" + b + ")"
 		}
 	}
 	identity := ""
 	if p.enroll {
 		// Re-check the client on the live state (ADR pr6375 §7.5): one that
 		// froze or expired during the delay takes no route, in neither realm.
-		if refusal := checkRouteClient(p.p.Route); refusal != "" {
+		if refusal := checkRouteClient(route); refusal != "" {
 			return "", refusal
 		}
 		var refusal string
-		if identity, refusal = enrolIdentity(p.p.Route, p.p.Keys[0]); refusal != "" {
+		if identity, refusal = enrolIdentity(route, govop.List(p.p.Str(govop.Keys))[0]); refusal != "" {
 			return "", refusal
 		}
-		if refusal = checkEnrol(p.p.Route); refusal != "" {
+		if refusal = checkEnrol(route); refusal != "" {
 			return "", refusal
 		}
 	}
 	var g *routeGov
 	if !p.enroll {
-		if g = enrolledGov(p.p.Route); g == nil {
-			return "", "no route " + p.p.Route
+		if g = enrolledGov(route); g == nil {
+			return "", "no route " + route
 		}
 	}
-	if p.op == controls.OpDenom {
-		if refusal := checkForeignDenom(p.p.Route, p.p.Denom, p.p.Config.Kind); refusal != "" {
+	if p.op == govop.OpDenom {
+		if refusal := checkForeignDenom(route, p.p.Str(govop.Denom), p.p.Str(govop.Kind)); refusal != "" {
 			return "", refusal
 		}
 	}
 	if p.replace != "" {
 		// Re-check the new client before retiring the old one.
-		if refusal := checkRouteClient(p.p.Client); refusal != "" {
+		if refusal := checkRouteClient(client); refusal != "" {
 			return "", refusal
 		}
-		if view().Client(p.p.Route) != p.replace {
+		if view().Client(route) != p.replace {
 			return "", "the route's client is no longer " + p.replace
 		}
-		if refusal := checkIdentity(p.p.Route, p.p.Client); refusal != "" {
+		if refusal := checkIdentity(route, client); refusal != "" {
 			return "", refusal
 		}
 		if refusal := checkBoundForReplace(g); refusal != "" {
@@ -116,9 +127,9 @@ func (p *routeParams) apply(cur realm, t int64) (string, string) {
 		// The enrolment adopts the route's provisional record, with its
 		// seats, flags and seat generations, or creates the record (ADR 0007
 		// §5).
-		g = govOf(p.p.Route)
+		g = govOf(route)
 		if g == nil {
-			g = newRecord(p.p.Route, core.ClientChainIdentity(p.p.Route))
+			g = newRecord(route, core.ClientChainIdentity(route))
 		} else {
 			note += " (adopting its provisional record)"
 		}
@@ -158,8 +169,8 @@ func (p *routeParams) apply(cur realm, t int64) (string, string) {
 		note += ": client " + p.replace + retired + ", meters emptied"
 		// The new client is the route's alias from now on: flags standing
 		// under its own id join the route's.
-		if n := foldFlags(g, p.p.Client, t); n > 0 {
-			note += ", " + strconv.Itoa(n) + " flags of " + p.p.Client + " moved to the route"
+		if n := foldFlags(g, client, t); n > 0 {
+			note += ", " + strconv.Itoa(n) + " flags of " + client + " moved to the route"
 		}
 		if expected {
 			note += "; governance epoch " + strconv.FormatUint(uint64(g.epoch), 10) + " stays over " + epochClient(g) + " until IBCAdmin's epoch notices arrive"
@@ -168,12 +179,48 @@ func (p *routeParams) apply(cur realm, t int64) (string, string) {
 	return note, ""
 }
 
-func routeRequest(cur realm, op, kind, text string, p controls.Params, queued bool) Request {
-	rp := &routeParams{op: op, p: p}
-	sc := routeScope(p.Route)
+// routeRequest builds a decision of the transfer app's operation op:
+// queued is this realm's own delay rule. The implementation checks the
+// operation now (a refusal panics) and gives the unit stamp of its amounts,
+// which the parameters and the text record (stampUnit).
+func routeRequest(cur realm, op, kind, text string, p govop.Params, queued bool) Request {
+	rp := &routeParams{op: op}
+	text = rp.stampUnit(p, text)
+	sc := routeScope(p.Str(govop.Route))
 	return propose(cur, kind, text, func(cur realm, made, t int64) {
-		decide(cur, kind, text, rp, made, t, queued, sc)
+		decideRoute(cur, kind, text, rp, made, t, queued, sc)
 	})
+}
+
+// stampUnit checks p as rp's operation with the transfer app (a refusal
+// panics), records p with its unit stamp in rp, and returns text naming the
+// unit of its amounts (ADR pr6375 §5.5).
+func (rp *routeParams) stampUnit(p govop.Params, text string) string {
+	unit, _, refusal := transfer.GovCheck(rp.op, p.Encode())
+	if refusal != "" {
+		panic("ibcgov: " + refusal)
+	}
+	rp.p = p.With(govop.Unit, unit)
+	if unit != "" {
+		text += " [unit " + unit + "]"
+	}
+	return text
+}
+
+// decideRoute records a decision of the transfer app: the implementation
+// checks it again on the state as it stands (a refusal spends it), and it
+// waits the 7-day delay when this realm's rule or the implementation says so
+// (a new denom, a denom change that loosens).
+func decideRoute(cur realm, kind, text string, rp *routeParams, made, t int64, queued bool, sc scope) {
+	if sc.check() == "" {
+		_, wait, refusal := transfer.GovCheck(rp.op, rp.p.Encode())
+		if refusal != "" {
+			spendAtRecording(kind, text, rp, made, t, refusal, sc)
+			return
+		}
+		queued = queued || wait
+	}
+	decide(cur, kind, text, rp, made, t, queued, sc)
 }
 
 // mustRoute is the key of the route route names, a route key or one of its
@@ -190,11 +237,11 @@ func mustIncident(s string) {
 
 func mustKeys(list string) []string {
 	keys := splitList(list)
-	if len(keys) == 0 || len(keys) > controls.MaxKeys {
-		panic("ibcgov: name 1 to " + strconv.Itoa(controls.MaxKeys) + " packet keys")
+	if len(keys) == 0 || len(keys) > govop.MaxKeys {
+		panic("ibcgov: name 1 to " + strconv.Itoa(govop.MaxKeys) + " packet keys")
 	}
 	for _, k := range keys {
-		if _, _, ok := controls.ParsePacketKey(k); !ok {
+		if _, _, ok := govop.ParsePacketKey(k); !ok {
 			panic("ibcgov: not a packet key: " + k)
 		}
 	}
@@ -220,7 +267,7 @@ func checkRouteClient(client string) string {
 	case core.CounterpartyClientID(client) == "":
 		return client + " has no counterparty registered"
 	}
-	if rd, ok := transfer.ExtView("controls").(controls.Reader); ok {
+	if rd := transfer.Routes(); rd != nil {
 		if rd.RouteOf(client) != "" || rd.RetiredRouteOf(client) != "" {
 			return client + " is a route's client already"
 		}
@@ -382,8 +429,15 @@ func mustBridge(bridge string) []string {
 		}
 		f[i] = a.Lower()
 	}
-	if err := controls.CheckBridge(f[0], f[1], f[2]); err != nil {
-		panic("ibcgov: " + err.Error())
+	for i, a := range f {
+		if a == "0x0000000000000000000000000000000000000000" {
+			panic("ibcgov: a bridge contract is a non-zero Ethereum address")
+		}
+		for _, b := range f[:i] {
+			if a == b {
+				panic("ibcgov: the router, ICS20 transfer and IBCAdmin are three contracts")
+			}
+		}
 	}
 	return f
 }
@@ -417,42 +471,65 @@ func NewEnrollRouteRequest(cur realm, clientID, feeCollector, bridge string) Req
 		panic("ibcgov: " + refusal)
 	}
 	text := "enroll route " + clientID + " with fee collector " + string(fc) + " and bridge contracts " + bridgeText(b)
-	rp := &routeParams{op: controls.OpEnroll, p: controls.Params{Route: clientID, To: fc, Keys: b}, enroll: true}
+	rp := &routeParams{op: govop.OpEnroll, enroll: true}
+	text = rp.stampUnit(govop.New(govop.Route, clientID, govop.To, string(fc), govop.Keys, strings.Join(b, ",")), text)
 	sc := routeScope(clientID, clientID)
 	return propose(cur, "enroll route", text, func(cur realm, made, t int64) {
-		decide(cur, "enroll route", text, rp, made, t, true, sc)
+		decideRoute(cur, "enroll route", text, rp, made, t, true, sc)
 	})
 }
 
 // denomText spells out every field of a denom's configuration: the
 // parameters are the record (ADR pr6375 §7.5), in the proposal's description
 // and the decision's text alike.
-func denomText(denom string, c controls.DenomConfig) string {
-	remote := c.Remote
+func denomText(denom string, c govop.Params) string {
+	remote := c.Str(govop.Remote)
 	if remote == "" {
 		remote = "-"
 	}
-	return denom + " kind=" + c.Kind + " capFloor=" + itoa(c.CapFloor) + " supplyCap=" + itoa(c.SupplyCap) +
-		" fee=" + itoa(c.Fee) + " feeFloor=" + itoa(c.FeeFloor) + " sendMax=" + itoa(c.SendMax) + " sendMin=" + itoa(c.SendMin) +
-		" refundCap=" + itoa(c.RefundCap) + " remoteToken=" + remote +
-		" decimals=" + itoa(int64(c.Decimals)) + " shift=" + itoa(int64(c.Shift))
+	return denom + " kind=" + c.Str(govop.Kind) + " capFloor=" + c.Str(govop.CapFloor) + " supplyCap=" + c.Str(govop.SupplyCap) +
+		" fee=" + c.Str(govop.Fee) + " feeFloor=" + c.Str(govop.FeeFloor) + " sendMax=" + c.Str(govop.SendMax) + " sendMin=" + c.Str(govop.SendMin) +
+		" refundCap=" + c.Str(govop.RefundCap) + " remoteToken=" + remote +
+		" decimals=" + c.Str(govop.Decimals) + " shift=" + c.Str(govop.Shift)
+}
+
+// Accountings of a denom (ADR pr6375 §7.1).
+const (
+	kindUnescrow = "unescrow" // a gno-native token, escrowed here
+	kindMint     = "mint"     // an Ethereum token, minted here as a voucher
+)
+
+// mustAmount reads an amount of a decision: a canonical decimal string
+// (govop.IsAmount), positive unless zero is allowed.
+func mustAmount(what, s string, zero bool) string {
+	if !govop.IsAmount(s) || (!zero && s == "0") {
+		if zero {
+			panic("ibcgov: " + what + " is a canonical decimal, not " + strconv.Quote(s))
+		}
+		panic("ibcgov: " + what + " is a positive canonical decimal, not " + strconv.Quote(s))
+	}
+	return s
 }
 
 // denomConfig checks a denom's configuration as NewSetDenomRequest takes it
 // and returns the accounting denom (a minted denom named by its token's
 // Ethereum address becomes its voucher's IBC denom on route) and the
-// configuration.
-func denomConfig(route, denom, kind string, capFloor, supplyCap, fee, feeFloor, sendMax, sendMin, refundCap int64, remoteToken string, decimals, shift int) (string, controls.DenomConfig) {
+// operation's parameters. The configuration's own rules are the transfer
+// implementation's (GovCheck).
+func denomConfig(route, denom, kind, capFloor, supplyCap, fee, feeFloor, sendMax, sendMin, refundCap, remoteToken string, decimals, shift int) (string, govop.Params) {
 	if !isDenom(denom) {
 		panic("ibcgov: not a denom: " + denom)
 	}
-	if kind == controls.KindMint && strings.HasPrefix(denom, "0x") {
+	if kind != kindMint && kind != kindUnescrow {
+		panic("ibcgov: a denom's accounting is unescrow or mint, not " + strconv.Quote(kind))
+	}
+	if kind == kindMint && strings.HasPrefix(denom, "0x") {
 		a, err := ethaddr.Parse(denom)
 		if err != nil {
 			panic("ibcgov: " + err.Error())
 		}
 		denom = ics20.NewDenom(a.Lower(), ics20.NewHop("transfer", route)).IBCDenom()
-	} else if kind == controls.KindMint && strings.HasPrefix(denom, "ibc/") {
+	} else if kind == kindMint && strings.HasPrefix(denom, "ibc/") {
 		// A voucher is named by its trace, not its hash (ADR 0007, foreign
 		// vouchers): a raw hash is taken only for a voucher this route
 		// already allocated, whose trace says whose it is.
@@ -460,7 +537,7 @@ func denomConfig(route, denom, kind string, capFloor, supplyCap, fee, feeFloor, 
 			panic("ibcgov: " + denom + " is no voucher allocated to route " + route + ": name a new minted denom by its token's address")
 		}
 	}
-	if (kind == controls.KindMint) != strings.HasPrefix(denom, "ibc/") {
+	if (kind == kindMint) != strings.HasPrefix(denom, "ibc/") {
 		panic("ibcgov: a minted denom is a voucher's ibc/ denom (or its token's address), an unescrowed one is not")
 	}
 	if refusal := checkForeignDenom(route, denom, kind); refusal != "" {
@@ -474,12 +551,16 @@ func denomConfig(route, denom, kind string, capFloor, supplyCap, fee, feeFloor, 
 		}
 		remote = a.Lower()
 	}
-	c := controls.DenomConfig{Kind: kind, CapFloor: capFloor, SupplyCap: supplyCap, Fee: fee, FeeFloor: feeFloor,
-		SendMax: sendMax, SendMin: sendMin, RefundCap: refundCap, Remote: remote, Decimals: decimals, Shift: shift}
-	if err := c.Validate(); err != nil {
-		panic("ibcgov: " + err.Error())
+	if decimals < 0 || shift < 0 {
+		panic("ibcgov: decimals and shift are not negative")
 	}
-	return denom, c
+	p := govop.New(govop.Route, route, govop.Denom, denom, govop.Kind, kind,
+		govop.CapFloor, mustAmount("capFloor", capFloor, true), govop.SupplyCap, mustAmount("supplyCap", supplyCap, true),
+		govop.Fee, mustAmount("fee", fee, true), govop.FeeFloor, mustAmount("feeFloor", feeFloor, true),
+		govop.SendMax, mustAmount("sendMax", sendMax, true), govop.SendMin, mustAmount("sendMin", sendMin, true),
+		govop.RefundCap, mustAmount("refundCap", refundCap, true), govop.Remote, remote,
+		govop.Decimals, strconv.Itoa(decimals), govop.Shift, strconv.Itoa(shift))
+	return denom, p
 }
 
 // checkForeignDenom is why denom cannot be configured on route as kind, or
@@ -490,7 +571,7 @@ func denomConfig(route, denom, kind string, capFloor, supplyCap, fee, feeFloor, 
 // is this route's voucher. Checked when the decision is built, recorded and
 // executed.
 func checkForeignDenom(route, denom, kind string) string {
-	if kind == controls.KindMint {
+	if kind == kindMint {
 		if path, ok := transfer.DenomPath(denom); ok && !strings.HasPrefix(path, transfer.PortID+"/"+route+"/") {
 			return denom + " is a voucher of " + path + ", not of route " + route
 		}
@@ -515,51 +596,38 @@ func checkForeignDenom(route, denom, kind string) string {
 // else 0) the denom's unit (ADR pr6375 §5.5): its voucher's decimals, and the
 // number of low-order digits of a packet amount this chain does not keep, so
 // one voucher base unit is 10^shift base units of the token. Every amount is
-// in those units. The unit is fixed by the denom's first configuration: a
-// later request naming another is refused. A minted denom named by its
+// a canonical decimal string in those units. The unit is fixed by the
+// denom's first configuration: the transfer implementation refuses a later
+// request naming another, as it refuses an invalid configuration (GovCheck,
+// when the request is built). A minted denom named by its
 // address is configured under its computed voucher denom,
 // ibc/<sha256("transfer/<route>/<lower-case address>")>, the denom this chain
 // keys the token's vouchers by.
 // A change that only tightens applies at once; a new denom or any loosening
-// waits 7 days.
-func NewSetDenomRequest(cur realm, route, denom, kind string, capFloor, supplyCap, fee, feeFloor, sendMax, sendMin, refundCap int64, remoteToken string, decimals, shift int) Request {
+// waits 7 days, as the implementation decides when the decision is recorded.
+func NewSetDenomRequest(cur realm, route, denom, kind, capFloor, supplyCap, fee, feeFloor, sendMax, sendMin, refundCap, remoteToken string, decimals, shift int) Request {
 	route = mustRoute(route)
-	denom, c := denomConfig(route, denom, kind, capFloor, supplyCap, fee, feeFloor, sendMax, sendMin, refundCap, remoteToken, decimals, shift)
-	if old, ok := view().DenomConfig(route, denom); ok {
-		if old.Kind != kind {
-			panic("ibcgov: a denom never changes accounting")
-		}
-		if old.Decimals != decimals || old.Shift != shift {
-			panic("ibcgov: a denom's unit is fixed by its first configuration: decimals " + itoa(int64(old.Decimals)) + ", shift " + itoa(int64(old.Shift)))
-		}
-	}
-	// At once or queued is decided against the configuration when the
-	// decision is recorded: another decision may have changed it since the
-	// request was built.
-	loosens := func() bool {
-		old, ok := view().DenomConfig(route, denom)
-		return !ok || controls.Loosens(old, c)
-	}
-	text := "denom on route " + route + ": " + denomText(denom, c)
-	rp := &routeParams{op: controls.OpDenom, p: controls.Params{Route: route, Denom: denom, Config: c}}
-	sc := routeScope(route)
-	return propose(cur, "set denom", text, func(cur realm, made, t int64) {
-		decide(cur, "set denom", text, rp, made, t, loosens(), sc)
-	})
+	denom, p := denomConfig(route, denom, kind, capFloor, supplyCap, fee, feeFloor, sendMax, sendMin, refundCap, remoteToken, decimals, shift)
+	// The implementation refuses an accounting or unit change and any
+	// invalid configuration, and decides, when the decision is recorded,
+	// whether it loosens (or enables the denom) and so waits: another
+	// decision may have changed the configuration since the request was
+	// built.
+	return routeRequest(cur, govop.OpDenom, "set denom", "denom on route "+route+": "+denomText(denom, p), p, false)
 }
 
 // NewSetFeeCollectorRequest replaces a route's fee collector after 7 days.
 func NewSetFeeCollectorRequest(cur realm, route, feeCollector string) Request {
 	route = mustRoute(route)
 	fc := mustCollector(feeCollector)
-	return routeRequest(cur, controls.OpCollector, "set fee collector", "fee collector of route "+route+": "+string(fc),
-		controls.Params{Route: route, To: fc}, true)
+	return routeRequest(cur, govop.OpCollector, "set fee collector", "fee collector of route "+route+": "+string(fc),
+		govop.New(govop.Route, route, govop.To, string(fc)), true)
 }
 
 func mustEthAddrs(list string) []string {
 	items := splitList(list)
-	if len(items) == 0 || len(items) > controls.MaxKeys {
-		panic("ibcgov: name 1 to " + strconv.Itoa(controls.MaxKeys) + " addresses")
+	if len(items) == 0 || len(items) > govop.MaxKeys {
+		panic("ibcgov: name 1 to " + strconv.Itoa(govop.MaxKeys) + " addresses")
 	}
 	var out []string
 	for _, it := range items {
@@ -579,8 +647,8 @@ func mustEthAddrs(list string) []string {
 func NewRefuseRecipientsRequest(cur realm, route, addrs string) Request {
 	route = mustRoute(route)
 	list := mustEthAddrs(addrs)
-	return routeRequest(cur, controls.OpRefuse, "refuse recipients", "refuse recipients on route "+route+": "+strings.Join(list, ","),
-		controls.Params{Route: route, Keys: list}, false)
+	return routeRequest(cur, govop.OpRefuse, "refuse recipients", "refuse recipients on route "+route+": "+strings.Join(list, ","),
+		govop.New(govop.Route, route, govop.Keys, strings.Join(list, ",")), false)
 }
 
 // NewUnrefuseRecipientsRequest removes refused send recipients after 7 days.
@@ -590,8 +658,8 @@ func NewRefuseRecipientsRequest(cur realm, route, addrs string) Request {
 func NewUnrefuseRecipientsRequest(cur realm, route, addrs string) Request {
 	route = mustRoute(route)
 	list := mustEthAddrs(addrs)
-	return routeRequest(cur, controls.OpUnrefuse, "unrefuse recipients", "stop refusing recipients on route "+route+": "+strings.Join(list, ","),
-		controls.Params{Route: route, Keys: list}, true)
+	return routeRequest(cur, govop.OpUnrefuse, "unrefuse recipients", "stop refusing recipients on route "+route+": "+strings.Join(list, ","),
+		govop.New(govop.Route, route, govop.Keys, strings.Join(list, ",")), true)
 }
 
 // NewVoidRequest voids claims or sweep entries of route by packet key (ADR
@@ -603,12 +671,6 @@ func NewVoidRequest(cur realm, route, keys string, forged bool, incident string)
 	route = mustRoute(route)
 	mustIncident(incident)
 	list := mustKeys(keys)
-	rd := view()
-	for _, k := range list {
-		if !rd.Voidable(route, k, forged) {
-			panic("ibcgov: " + k + " cannot be voided that way as it stands")
-		}
-	}
 	// Whether a guardian named every packet is read when the decision is
 	// recorded.
 	named := func() bool {
@@ -624,10 +686,11 @@ func NewVoidRequest(cur realm, route, keys string, forged bool, incident string)
 		how = "forged"
 	}
 	text := "void as " + how + " on route " + route + " (incident " + incident + "): " + strings.Join(list, ",")
-	rp := &routeParams{op: controls.OpVoid, p: controls.Params{Route: route, Keys: list, Forged: forged, Incident: incident}}
+	rp := &routeParams{op: govop.OpVoid}
+	text = rp.stampUnit(govop.New(govop.Route, route, govop.Keys, strings.Join(list, ","), govop.Forged, strconv.FormatBool(forged), govop.Incident, incident), text)
 	sc := routeScope(route)
 	return propose(cur, "void", text, func(cur realm, made, t int64) {
-		decide(cur, "void", text, rp, made, t, !named(), sc)
+		decideRoute(cur, "void", text, rp, made, t, !named(), sc)
 	})
 }
 
@@ -639,14 +702,8 @@ func NewVoidRequest(cur realm, route, keys string, forged bool, incident string)
 func NewRestoreRequest(cur realm, route, keys string) Request {
 	route = mustRoute(route)
 	list := mustKeys(keys)
-	rd := view()
-	for _, k := range list {
-		if c, ok := rd.Claim(route, k); !ok || c.State != controls.Withheld {
-			panic("ibcgov: " + k + " is no withheld claim")
-		}
-	}
 	text := "restore on route " + route + ": " + strings.Join(list, ",")
-	return routeRequest(cur, controls.OpRestore, "restore", text, controls.Params{Route: route, Keys: list}, true)
+	return routeRequest(cur, govop.OpRestore, "restore", text, govop.New(govop.Route, route, govop.Keys, strings.Join(list, ",")), true)
 }
 
 // NewCreditRequest credits a packet by vote after 7 days (ADR pr6375 §7.9):
@@ -654,17 +711,19 @@ func NewRestoreRequest(cur realm, route, keys string) Request {
 // its whole payable amount (a haircut goes through NewReduceRequest), never
 // above the free lock, deduplicated against every claim of the packet, and
 // never to a realm of the bridge (mustPayee).
-func NewCreditRequest(cur realm, route, key, denom, to string, amount int64) Request {
+func NewCreditRequest(cur realm, route, key, denom, to, amount string) Request {
 	route = mustRoute(route)
-	if _, _, ok := controls.ParsePacketKey(key); !ok {
+	if _, _, ok := govop.ParsePacketKey(key); !ok {
 		panic("ibcgov: not a packet key: " + key)
 	}
-	if !isDenom(denom) || amount <= 0 {
+	if !isDenom(denom) {
 		panic("ibcgov: a credit names a denom and a positive amount")
 	}
+	mustAmount("a credit's amount", amount, false)
 	a := mustPayee(to)
-	text := "credit " + itoa(amount) + " " + denom + " to " + string(a) + " for packet " + key + " on route " + route
-	return routeRequest(cur, controls.OpCredit, "credit", text, controls.Params{Route: route, Key: key, Denom: denom, To: a, Amount: amount}, true)
+	text := "credit " + amount + " " + denom + " to " + string(a) + " for packet " + key + " on route " + route
+	return routeRequest(cur, govop.OpCredit, "credit", text,
+		govop.New(govop.Route, route, govop.Key, key, govop.Denom, denom, govop.To, string(a), govop.Amount, amount), true)
 }
 
 // NewSweepRequest pays sweep entries of one denom to an address after 7
@@ -673,8 +732,8 @@ func NewSweepRequest(cur realm, route, keys, to string) Request {
 	route = mustRoute(route)
 	list := mustKeys(keys)
 	a := mustPayee(to)
-	return routeRequest(cur, controls.OpSweep, "sweep", "pay sweep entries on route "+route+" to "+string(a)+": "+strings.Join(list, ","),
-		controls.Params{Route: route, Keys: list, To: a}, true)
+	return routeRequest(cur, govop.OpSweep, "sweep", "pay sweep entries on route "+route+" to "+string(a)+": "+strings.Join(list, ","),
+		govop.New(govop.Route, route, govop.Keys, strings.Join(list, ","), govop.To, string(a)), true)
 }
 
 // Reconciliation causes a recorded loss may name (ADR pr6375 §7.12).
@@ -689,34 +748,36 @@ var lossCauses = map[string]bool{
 // represented on gno.land (a claim or a sweep entry) books its loss by a void
 // as forged or a forged-receive settlement, so a "gno" loss of it is refused,
 // and a second loss of any packet is refused (controls.Route.RecordLoss).
-func NewRecordLossRequest(cur realm, route, key, denom string, amount int64, chain, incident, cause string) Request {
+func NewRecordLossRequest(cur realm, route, key, denom, amount, chain, incident, cause string) Request {
 	route = mustRoute(route)
 	mustIncident(incident)
 	if !lossCauses[cause] {
 		panic("ibcgov: a loss cause is forged-delivery or collision (a refund paid for a delivered packet is settled with NewSettleRequest action 4)")
 	}
-	if chain != controls.ChainGno && chain != controls.ChainEthereum {
+	if chain != "gno" && chain != "ethereum" {
 		panic("ibcgov: a loss happens on gno or ethereum")
 	}
-	if _, _, ok := controls.ParsePacketKey(key); !ok || !isDenom(denom) || amount <= 0 {
+	if _, _, ok := govop.ParsePacketKey(key); !ok || !isDenom(denom) {
 		panic("ibcgov: a loss names a packet key, a denom and a positive amount")
 	}
-	text := "loss of " + itoa(amount) + " " + denom + " on " + chain + " for packet " + key + " on route " + route + " (" + cause + ", incident " + incident + ")"
-	return routeRequest(cur, controls.OpLoss, "record loss", text,
-		controls.Params{Route: route, Key: key, Denom: denom, Amount: amount, Chain: chain, Incident: incident, Cause: cause}, true)
+	mustAmount("a loss's amount", amount, false)
+	text := "loss of " + amount + " " + denom + " on " + chain + " for packet " + key + " on route " + route + " (" + cause + ", incident " + incident + ")"
+	return routeRequest(cur, govop.OpLoss, "record loss", text,
+		govop.New(govop.Route, route, govop.Key, key, govop.Denom, denom, govop.Amount, amount, govop.Chain, chain, govop.Incident, incident, govop.Cause, cause), true)
 }
 
 // NewRecapitalizeRequest authorizes a recapitalization of route's escrow of
 // denom by amount after 7 days; anyone then pays it with
 // transfer.Recapitalize(route, id).
-func NewRecapitalizeRequest(cur realm, route, denom string, amount int64, incident string) Request {
+func NewRecapitalizeRequest(cur realm, route, denom, amount, incident string) Request {
 	route = mustRoute(route)
 	mustIncident(incident)
-	if !isDenom(denom) || amount <= 0 {
+	if !isDenom(denom) {
 		panic("ibcgov: a recapitalization names a denom and a positive amount")
 	}
-	return routeRequest(cur, controls.OpRecapitalize, "recapitalize", "recapitalize "+itoa(amount)+" "+denom+" on route "+route+" (incident "+incident+")",
-		controls.Params{Route: route, Denom: denom, Amount: amount, Incident: incident}, true)
+	mustAmount("a recapitalization's amount", amount, false)
+	return routeRequest(cur, govop.OpRecapitalize, "recapitalize", "recapitalize "+amount+" "+denom+" on route "+route+" (incident "+incident+")",
+		govop.New(govop.Route, route, govop.Denom, denom, govop.Amount, amount, govop.Incident, incident), true)
 }
 
 // NewRevokeRecapRequest revokes the unpaid recapitalization authorization id
@@ -726,36 +787,38 @@ func NewRecapitalizeRequest(cur realm, route, denom string, amount int64, incide
 // deficit does not (a recapitalization may still restore it).
 func NewRevokeRecapRequest(cur realm, route string, id int64) Request {
 	route = mustRoute(route)
-	if r, ok := view().Recap(route, id); !ok || r.Paid || r.Revoked {
+	if id <= 0 {
 		panic("ibcgov: no unpaid recapitalization " + itoa(id) + " on route " + route)
 	}
-	return routeRequest(cur, controls.OpRevokeRecap, "revoke recap", "revoke recapitalization "+itoa(id)+" on route "+route,
-		controls.Params{Route: route, Amount: id}, false)
+	return routeRequest(cur, govop.OpRevokeRecap, "revoke recap", "revoke recapitalization "+itoa(id)+" on route "+route,
+		govop.New(govop.Route, route, govop.ID, itoa(id)), false)
 }
 
 // NewReduceRequest cuts an open or withheld claim, or an unpaid owed sweep
 // entry, by amount against an incident after 7 days (a published liability
 // reduction; refunds are never reduced).
-func NewReduceRequest(cur realm, route, key string, amount int64, incident string) Request {
+func NewReduceRequest(cur realm, route, key, amount, incident string) Request {
 	route = mustRoute(route)
 	mustIncident(incident)
-	if _, _, ok := controls.ParsePacketKey(key); !ok || amount <= 0 {
+	if _, _, ok := govop.ParsePacketKey(key); !ok {
 		panic("ibcgov: a reduction names a packet key and a positive amount")
 	}
-	return routeRequest(cur, controls.OpReduce, "reduce", "reduce the liability of "+key+" on route "+route+" by "+itoa(amount)+" (incident "+incident+")",
-		controls.Params{Route: route, Key: key, Amount: amount, Incident: incident}, true)
+	mustAmount("a reduction's amount", amount, false)
+	return routeRequest(cur, govop.OpReduce, "reduce", "reduce the liability of "+key+" on route "+route+" by "+amount+" (incident "+incident+")",
+		govop.New(govop.Route, route, govop.Key, key, govop.Amount, amount, govop.Incident, incident), true)
 }
 
 // NewAcceptDeficitRequest records an accepted deficit after 7 days: the route
 // reopens with amount of its losses unrecovered, as the trust statement says.
-func NewAcceptDeficitRequest(cur realm, route, denom string, amount int64, incident string) Request {
+func NewAcceptDeficitRequest(cur realm, route, denom, amount, incident string) Request {
 	route = mustRoute(route)
 	mustIncident(incident)
-	if !isDenom(denom) || amount <= 0 {
+	if !isDenom(denom) {
 		panic("ibcgov: an accepted deficit names a denom and a positive amount")
 	}
-	return routeRequest(cur, controls.OpAccept, "accept deficit", "accept a deficit of "+itoa(amount)+" "+denom+" on route "+route+" (incident "+incident+")",
-		controls.Params{Route: route, Denom: denom, Amount: amount, Incident: incident}, true)
+	mustAmount("an accepted deficit's amount", amount, false)
+	return routeRequest(cur, govop.OpAccept, "accept deficit", "accept a deficit of "+amount+" "+denom+" on route "+route+" (incident "+incident+")",
+		govop.New(govop.Route, route, govop.Denom, denom, govop.Amount, amount, govop.Incident, incident), true)
 }
 
 // NewSettleRequest applies a reconciliation's outcomes to the sends of
@@ -775,14 +838,10 @@ func NewAcceptDeficitRequest(cur realm, route, denom string, amount int64, incid
 func NewSettleRequest(cur realm, route, client, items, incident string) Request {
 	route = mustRoute(route)
 	mustIncident(incident)
-	if view().RetiredRouteOf(client) != route {
-		panic("ibcgov: " + client + " is no client a replacement retired from route " + route)
-	}
 	list := splitList(items)
-	if len(list) == 0 || len(list) > controls.MaxKeys {
-		panic("ibcgov: name 1 to " + strconv.Itoa(controls.MaxKeys) + " settlement items")
+	if len(list) == 0 || len(list) > govop.MaxKeys {
+		panic("ibcgov: name 1 to " + strconv.Itoa(govop.MaxKeys) + " settlement items")
 	}
-	var parsed []controls.SettleItem
 	// A sequence is named once per direction: action 5 names an inbound
 	// sequence, the others an outbound one, separate spaces.
 	seen := map[string]bool{}
@@ -793,19 +852,20 @@ func NewSettleRequest(cur realm, route, client, items, incident string) Request 
 		}
 		seq, err1 := strconv.ParseUint(parts[0], 10, 64)
 		action, err2 := strconv.ParseUint(parts[1], 10, 8)
-		amount, err3 := strconv.ParseInt(parts[2], 10, 64)
-		if err1 != nil || err2 != nil || err3 != nil || seq == 0 || seen[settleItemKey(seq, action)] || action < 1 || action > 5 || amount < 0 {
+		amount := parts[2]
+		if err1 != nil || err2 != nil || !govop.IsAmount(amount) || strconv.FormatUint(seq, 10) != parts[0] || strconv.FormatUint(action, 10) != parts[1] ||
+			seq == 0 || seen[settleItemKey(seq, action)] || action < 1 || action > 5 {
 			panic("ibcgov: not a settlement item, or a sequence named twice in its direction: " + it)
 		}
-		if ((action == 4 || action == 5) && amount == 0) || ((action == 2 || action == 3) && amount != 0) {
+		if ((action == 4 || action == 5) && amount == "0") || ((action == 2 || action == 3) && amount != "0") {
 			panic("ibcgov: a forged refund or receive names a positive amount, a rejection or a delivery none: " + it)
 		}
 		seen[settleItemKey(seq, action)] = true
-		parsed = append(parsed, controls.SettleItem{Seq: seq, Action: uint8(action), Amount: amount})
 	}
-	text := "settle sends of " + client + " on route " + route + " (incident " + incident + "): " + strings.Join(list, ",")
-	return routeRequest(cur, controls.OpSettle, "settle", text,
-		controls.Params{Route: route, Client: client, Items: parsed, Incident: incident}, true)
+	joined := strings.Join(list, ",")
+	text := "settle sends of " + client + " on route " + route + " (incident " + incident + "): " + joined
+	return routeRequest(cur, govop.OpSettle, "settle", text,
+		govop.New(govop.Route, route, govop.Client, client, govop.Items, joined, govop.Incident, incident), true)
 }
 
 // settleItemKey is a settlement item's packet identity: its sequence in its
@@ -858,10 +918,11 @@ func NewReplaceRouteRequest(cur realm, route, newClientID string, suspectFrom in
 	}
 	old := view().Client(route)
 	text := "replace the client of route " + route + ": " + old + " by " + newClientID + ", suspect from gno.land height " + itoa(suspectFrom)
-	rp := &routeParams{op: controls.OpReplace, p: controls.Params{Route: route, Client: newClientID, Height: suspectFrom}, replace: old}
+	rp := &routeParams{op: govop.OpReplace, replace: old}
+	text = rp.stampUnit(govop.New(govop.Route, route, govop.Client, newClientID, govop.Height, itoa(suspectFrom)), text)
 	sc := routeScope(route, newClientID)
 	return propose(cur, "replace route", text, func(cur realm, made, t int64) {
-		decide(cur, "replace route", text, rp, made, t, true, sc)
+		decideRoute(cur, "replace route", text, rp, made, t, true, sc)
 	})
 }
 
@@ -873,10 +934,7 @@ func NewReplaceRouteRequest(cur realm, route, newClientID string, suspectFrom in
 // an accepted deficit.
 func NewReopenRouteRequest(cur realm, route string) Request {
 	route = mustRoute(route)
-	if !view().Closed(route) {
-		panic("ibcgov: route " + route + " is not closed")
-	}
-	return routeRequest(cur, controls.OpReopen, "reopen route", "reopen route "+route, controls.Params{Route: route}, true)
+	return routeRequest(cur, govop.OpReopen, "reopen route", "reopen route "+route, govop.New(govop.Route, route), true)
 }
 
 // bindParams opens a route's governance epoch 1 over its client.
@@ -914,8 +972,8 @@ func checkBindClient(g *routeGov, client string) string {
 	case core.CounterpartyClientID(client) == "":
 		return client + " has no counterparty registered"
 	}
-	rd, ok := transfer.ExtView("controls").(controls.Reader)
-	if !ok {
+	rd := transfer.Routes()
+	if rd == nil {
 		return client + " is no route's client: no transfer controls"
 	}
 	// The route's original client, the pair the counterparty's epoch 1

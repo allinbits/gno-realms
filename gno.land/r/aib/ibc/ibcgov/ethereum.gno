@@ -12,7 +12,6 @@ import (
 	"gno.land/p/aib/encoding/abi/v0"
 	"gno.land/p/aib/encoding/ethaddr/v0"
 	"gno.land/p/aib/ibc/app/v0"
-	"gno.land/p/aib/ibc/ics20/controls/v0"
 	"gno.land/p/aib/ibc/types/v0"
 	"gno.land/p/nt/ufmt/v0"
 	"gno.land/r/aib/ibc/apps/transfer"
@@ -1342,10 +1341,10 @@ func ApplyEpochNotice(cur realm, e uint32, client, path string) {
 // retireForGov retires the gno client c for governance: for good if a route
 // replacement retired it for transfers, otherwise for the gov port.
 func retireForGov(cur realm, c string) {
-	rd, _ := transfer.ExtView("controls").(controls.Reader)
+	rd := transfer.Routes()
 	switch {
 	case core.IsClientRetired(c):
-	case rd.Valid() && rd.RetiredRouteOf(c) != "":
+	case rd != nil && rd.RetiredRouteOf(c) != "":
 		core.RetireClient(cross(cur), c)
 	case !core.IsClientRetiredFor(c, GovPort):
 		core.RetireClientPort(cross(cur), c, GovPort)

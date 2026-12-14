@@ -8,6 +8,7 @@ import (
 
 	"gno.land/p/aib/ibc/host/v0"
 	"gno.land/p/aib/ibc/ics20/controls/v0"
+	"gno.land/p/aib/ibc/ics20/govop/v0"
 	"gno.land/p/aib/ibc/ics20/v0"
 	"gno.land/p/aib/ibc/lightclient/ethereum/v0"
 	"gno.land/p/aib/ibc/types/v0"
@@ -230,13 +231,22 @@ func successAckCommitment() []byte {
 	return types.CommitAcknowledgement(types.Acknowledgement{AppAcknowledgements: [][]byte{ack.MarshalJSON()}})
 }
 
-// GovApply applies a governance operation decided by ibcgov (the proxy
-// checked the caller). It re-checks the parameters against the live state and
-// returns why it refuses, which spends the decision; nothing changes then.
-func (l *routes) GovApply(_ int, rlm realm, op string, params []byte) string {
-	p, err := controls.DecodeParams(params)
+// govCheck reads a governance operation (govop format) and checks it
+// against the state as it stands, changing nothing: the checks of the
+// route's records (controls.Reader.GovCheck) and those of the proxy's denom
+// namespace. withUnit requires the unit stamp the parameters carry to be the
+// operation's (a decision recorded in one unit never applies in another);
+// otherwise only a stamp present is compared. It returns the parameters
+// read, the unit stamp, whether the operation must wait the 7-day delay,
+// and the refusal.
+func (l *routes) govCheck(op string, params []byte, withUnit bool) (controls.Params, string, bool, string) {
+	g, err := govop.Decode(params)
 	if err != nil {
-		return err.Error()
+		return controls.Params{}, "", false, err.Error()
+	}
+	p, err := controls.FromGov(op, g)
+	if err != nil {
+		return controls.Params{}, "", false, err.Error()
 	}
 	// A payee or fee collector is stored and paid in its canonical spelling:
 	// the GRC20 ledger keys balances by the string, so an uppercase one would
@@ -244,7 +254,7 @@ func (l *routes) GovApply(_ int, rlm realm, op string, params []byte) string {
 	if p.To != "" {
 		to, ok := transfer.CanonicalAddress(string(p.To))
 		if !ok {
-			return "not an address: " + string(p.To)
+			return p, "", false, "not an address: " + string(p.To)
 		}
 		p.To = to
 	}
@@ -253,8 +263,61 @@ func (l *routes) GovApply(_ int, rlm realm, op string, params []byte) string {
 	// transfer realm is a self-transfer the token refuses, which would stop
 	// every GRC20 send and every claim's first installment on the route.
 	if (op == controls.OpEnroll || op == controls.OpCollector) && isBridgeRealm(p.To) {
-		return "the fee collector " + string(p.To) + " is a realm of the bridge"
+		return p, "", false, "the fee collector " + string(p.To) + " is a realm of the bridge"
 	}
+	rd := l.reader()
+	if op != controls.OpEnroll && rd.Client(p.Route) == "" {
+		return p, "", false, "no route " + p.Route
+	}
+	if op == controls.OpDenom {
+		minted := strings.HasPrefix(p.Denom, "ibc/")
+		if minted != (p.Config.Kind == controls.KindMint) {
+			return p, "", false, "a minted denom is a voucher's ibc/ denom, an unescrowed one is not"
+		}
+		// A voucher of one route is never a denom of another (ADR 0007): no
+		// unescrowed denom in the voucher namespace, allocated or not, and a
+		// minted denom already allocated is this route's.
+		if !minted && transfer.IsVoucherKey(p.Denom) {
+			return p, "", false, p.Denom + " is in the voucher namespace: a voucher is a minted denom of its own route only"
+		}
+		if d, ok := l.store.Denom(p.Denom); minted && ok && !d.HasPrefix(transfer.PortID, p.Route) {
+			return p, "", false, p.Denom + " is a voucher of " + d.Path() + ", not of route " + p.Route
+		}
+	}
+	unit, queued, err := rd.GovCheck(op, p)
+	if err != nil {
+		return p, "", false, err.Error()
+	}
+	if _, stamped := g.Get(govop.Unit); (withUnit || stamped) && p.Unit != unit {
+		return p, "", false, "the decision's amounts are in " + quoteUnit(p.Unit) + ", the route counts them in " + quoteUnit(unit)
+	}
+	return p, unit, queued, ""
+}
+
+func quoteUnit(u string) string {
+	if u == "" {
+		return "no unit"
+	}
+	return "(" + u + ")"
+}
+
+// GovCheck validates a governance operation without applying it (the
+// proxy's GovCheck).
+func (l *routes) GovCheck(op string, params []byte) (unit string, queued bool, refusal string) {
+	_, unit, queued, refusal = l.govCheck(op, params, false)
+	return unit, queued, refusal
+}
+
+// GovApply applies a governance operation decided by ibcgov (the proxy
+// checked the caller). It re-checks the parameters against the live state,
+// the unit stamp they carry included, and returns why it refuses, which
+// spends the decision; nothing changes then.
+func (l *routes) GovApply(_ int, rlm realm, op string, params []byte) string {
+	p, _, _, refusal := l.govCheck(op, params, true)
+	if refusal != "" {
+		return refusal
+	}
+	var err error
 	reg := l.registry(0, rlm)
 	t := now()
 	if op == controls.OpEnroll {
@@ -289,18 +352,6 @@ func (l *routes) GovApply(_ int, rlm realm, op string, params []byte) string {
 	switch op {
 	case controls.OpDenom:
 		minted := strings.HasPrefix(p.Denom, "ibc/")
-		if minted != (p.Config.Kind == controls.KindMint) {
-			return "a minted denom is a voucher's ibc/ denom, an unescrowed one is not"
-		}
-		// A voucher of one route is never a denom of another (ADR 0007): no
-		// unescrowed denom in the voucher namespace, allocated or not, and a
-		// minted denom already allocated is this route's.
-		if !minted && transfer.IsVoucherKey(p.Denom) {
-			return p.Denom + " is in the voucher namespace: a voucher is a minted denom of its own route only"
-		}
-		if d, ok := l.store.Denom(p.Denom); minted && ok && !d.HasPrefix(transfer.PortID, rt.Key) {
-			return p.Denom + " is a voucher of " + d.Path() + ", not of route " + rt.Key
-		}
 		// A minted denom's vouchers already in circulation (minted by
 		// the plain app) count against its supply cap from the start.
 		var outstanding int64
@@ -368,7 +419,7 @@ func (l *routes) GovApply(_ int, rlm realm, op string, params []byte) string {
 		id, err = rt.AuthorizeRecap(p.Denom, p.Amount, p.Incident)
 		note = strconv.FormatInt(id, 10)
 	case controls.OpRevokeRecap:
-		err = rt.RevokeRecap(p.Amount)
+		err = rt.RevokeRecap(p.ID)
 	case controls.OpReduce:
 		err = rt.Reduce(p.Key, p.Amount, p.Incident)
 	case controls.OpAccept:

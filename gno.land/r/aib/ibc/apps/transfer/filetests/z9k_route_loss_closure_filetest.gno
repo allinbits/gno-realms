@@ -173,8 +173,8 @@ func decided(id int64) string {
 // reopening it either.
 func main(cur realm) {
 	route := setupRoute(cur)
-	execute(cur, govern(cur, ibcgov.NewSetDenomRequest(cross(cur), route, "ugnot", "unescrow", 10_000, 0, 20, 2, 25_000, 40, 10_000, "0x0000000000000000000000000000000000c0ffee", 0, 0)))
-	execute(cur, govern(cur, ibcgov.NewSetDenomRequest(cross(cur), route, weth, "mint", 4_000, 10_000, 10, 1, 0, 0, 4_000, "", 0, 0)))
+	execute(cur, govern(cur, ibcgov.NewSetDenomRequest(cross(cur), route, "ugnot", "unescrow", "10000", "0", "20", "2", "25000", "40", "10000", "0x0000000000000000000000000000000000c0ffee", 0, 0)))
+	execute(cur, govern(cur, ibcgov.NewSetDenomRequest(cross(cur), route, weth, "mint", "4000", "10000", "10", "1", "0", "0", "4000", "", 0, 0)))
 	execute(cur, govern(cur, ibcgov.NewSetSeatsRequest(cross(cur), govRoute, "0:"+string(guardian)+",1:"+string(guardian1))))
 	send(cur, route, 20_000, 20_020, ethReceiver)
 	pending := send(cur, route, 1_000, 1_020, ethReceiver) // in flight across the loss
@@ -193,7 +193,7 @@ func main(cur realm) {
 	flag(cur, guardian1, route, "")
 	println("held:", ibcgov.Held(govRoute))
 	println("void:", decided(govern(cur, ibcgov.NewVoidRequest(cross(cur), route, controls.PacketKey(route, 1), true, "inc-1"))))
-	recap := govern(cur, ibcgov.NewRecapitalizeRequest(cross(cur), route, "ugnot", 2_500, "inc-1"))
+	recap := govern(cur, ibcgov.NewRecapitalizeRequest(cross(cur), route, "ugnot", "2500", "inc-1"))
 
 	// The guardians clear their flags: the hold ends a day later, but the
 	// route stays closed while its loss has no restoring decision.
@@ -231,7 +231,7 @@ func main(cur realm) {
 	advance(24 * time.Hour)
 	println("flagged:", ibcgov.Flagged(route, ibcgov.FnPayouts), "| closed:", controlsView().LossClosed(route),
 		"| claims paid:", transfer.Claim(cross(cur), route, "ugnot", 20))
-	execute(cur, govern(cur, ibcgov.NewAcceptDeficitRequest(cross(cur), route, "ugnot", 2_000, "inc-2")))
+	execute(cur, govern(cur, ibcgov.NewAcceptDeficitRequest(cross(cur), route, "ugnot", "2000", "inc-2")))
 	println("accepted | closed:", controlsView().LossClosed(route), "| claims paid:", transfer.Claim(cross(cur), route, "ugnot", 20))
 }
 

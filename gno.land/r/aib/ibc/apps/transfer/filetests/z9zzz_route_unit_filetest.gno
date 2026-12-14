@@ -187,12 +187,12 @@ func try(f func()) string {
 func main(cur realm) {
 	route := setupRoute(cur)
 	println("an unescrowed denom with a shift:", try(func() {
-		ibcgov.NewSetDenomRequest(cross(cur), route, "ugnot", "unescrow", 10_000, 0, 20, 2, 25_000, 40, 10_000, "0x0000000000000000000000000000000000c0ffee", 0, 12)
+		ibcgov.NewSetDenomRequest(cross(cur), route, "ugnot", "unescrow", "10000", "0", "20", "2", "25000", "40", "10000", "0x0000000000000000000000000000000000c0ffee", 0, 12)
 	}))
 	println("a shift past 28:", try(func() {
-		ibcgov.NewSetDenomRequest(cross(cur), route, weth, "mint", 4_000_000_000, 10_000_000_000, 1_000, 1, 0, 0, 4_000_000_000, "", 6, 29)
+		ibcgov.NewSetDenomRequest(cross(cur), route, weth, "mint", "4000000000", "10000000000", "1000", "1", "0", "0", "4000000000", "", 6, 29)
 	}))
-	execute(cur, govern(cur, ibcgov.NewSetDenomRequest(cross(cur), route, weth, "mint", 4_000_000_000, 10_000_000_000, 1_000, 1, 0, 0, 4_000_000_000, "", 6, 12)))
+	execute(cur, govern(cur, ibcgov.NewSetDenomRequest(cross(cur), route, weth, "mint", "4000000000", "10000000000", "1000", "1", "0", "0", "4000000000", "", 6, 12)))
 	execute(cur, govern(cur, ibcgov.NewSetSeatsRequest(cross(cur), govRoute, "4:"+string(watch))))
 	voucher := ics20.NewDenom(weth, ics20.NewHop("transfer", route)).IBCDenom()
 	c, _ := controlsView().DenomConfig(route, voucher)
@@ -201,12 +201,12 @@ func main(cur realm) {
 	// The unit is fixed: another shift or decimals is refused by the
 	// builder; the same unit with a lower cap is taken.
 	println("another shift:", try(func() {
-		ibcgov.NewSetDenomRequest(cross(cur), route, weth, "mint", 4_000_000_000, 10_000_000_000, 1_000, 1, 0, 0, 4_000_000_000, "", 6, 9)
+		ibcgov.NewSetDenomRequest(cross(cur), route, weth, "mint", "4000000000", "10000000000", "1000", "1", "0", "0", "4000000000", "", 6, 9)
 	}))
 	println("other decimals:", try(func() {
-		ibcgov.NewSetDenomRequest(cross(cur), route, weth, "mint", 4_000_000_000, 10_000_000_000, 1_000, 1, 0, 0, 4_000_000_000, "", 9, 12)
+		ibcgov.NewSetDenomRequest(cross(cur), route, weth, "mint", "4000000000", "10000000000", "1000", "1", "0", "0", "4000000000", "", 9, 12)
 	}))
-	govern(cur, ibcgov.NewSetDenomRequest(cross(cur), route, weth, "mint", 4_000_000_000, 9_000_000_000, 1_000, 1, 0, 0, 4_000_000_000, "", 6, 12))
+	govern(cur, ibcgov.NewSetDenomRequest(cross(cur), route, weth, "mint", "4000000000", "9000000000", "1000", "1", "0", "0", "4000000000", "", 6, 12))
 	c, _ = controlsView().DenomConfig(route, voucher)
 	println("the same unit, a lower supply cap, at once:", c.SupplyCap)
 
@@ -253,6 +253,40 @@ func main(cur realm) {
 	// holds a day of the refund cap by now.
 	timeout(cur, route, seq)
 	println("bob's vouchers after the refund:", transfer.VoucherBalanceOf(voucher, bob))
+
+	// Governance amounts are decimal strings in the denom's unit, and a
+	// decision with amounts names that unit: the implementation's stamp,
+	// taken when it is built (ADR pr6375 §5.5).
+	println(ibcgov.NewAcceptDeficitRequest(cross(cur), route, voucher, "5", "inc-1").Description())
+	println("an amount above int64:", try(func() {
+		ibcgov.NewCreditRequest(cross(cur), route, controls.PacketKey(route, 1), voucher, bob.String(), "9223372036854775808")
+	}))
+	println("not canonical:", try(func() {
+		ibcgov.NewAcceptDeficitRequest(cross(cur), route, voucher, "05", "inc-1")
+	}))
+	// The implementation checks the stamp again when the decision applies:
+	// one in another unit, or naming none, is refused.
+	p := controls.Params{Route: route, Denom: voucher, Amount: 5, Incident: "inc-1", Unit: voucher + "=9"}
+	unit, queued, refusal := transfer.GovCheck(controls.OpAccept, controls.Params{Route: route, Denom: voucher, Amount: 5, Incident: "inc-1"}.Gov(controls.OpAccept).Encode())
+	println("GovCheck: unit", unit, "queued", queued, "refusal", refusal)
+	testing.SetRealm(testing.NewCodeRealm(ibcgov.PkgPath))
+	r1 := transfer.GovApply(cross(cur), controls.OpAccept, p.Gov(controls.OpAccept).Encode())
+	p.Unit = ""
+	testing.SetRealm(testing.NewCodeRealm(ibcgov.PkgPath))
+	r2 := transfer.GovApply(cross(cur), controls.OpAccept, p.Gov(controls.OpAccept).Encode())
+	testing.SetRealm(testing.NewCodeRealm("gno.land/r/aib/main"))
+	println("applied in another unit:", r1)
+	println("applied naming no unit:", r2)
+
+	// The implementation checks a decision again when it is recorded: a
+	// void built while the claim was open, recorded after the claim was
+	// paid in full, is spent at once.
+	println("2 WETH to alice:", status(recvWire(cur, route, 7, weth, alice.String(), "2000000000000000000")))
+	void := ibcgov.NewVoidRequest(cross(cur), route, controls.PacketKey(route, 7), false, "inc-2")
+	advance(24 * time.Hour)
+	println("claimed:", claim(cur, route, voucher))
+	d, _ := ibcgov.Decision(govern(cur, void))
+	println("void recorded after the payout:", d.Note)
 }
 
 // Events:
@@ -1156,6 +1190,192 @@ func main(cur realm) {
 //       }
 //     ],
 //     "pkg_path": "gno.land/r/aib/ibc/apps/transfer"
+//   },
+//   {
+//     "type": "denomination",
+//     "attrs": [
+//       {
+//         "key": "denom_hash",
+//         "value": "2495500BDD01666856D26EE034DB2F940FD4DA91239F4D5C7AE1E9D07538CFFE"
+//       },
+//       {
+//         "key": "denom",
+//         "value": "{\"base\":\"0x457df1a9866af7b6a78eeba9291fc3e58b4d864b\",\"path\":\"transfer/ethereum-1/0x457df1a9866af7b6a78eeba9291fc3e58b4d864b\",\"denom\":\"ibc/2495500BDD01666856D26EE034DB2F940FD4DA91239F4D5C7AE1E9D07538CFFE\"}"
+//       }
+//     ],
+//     "pkg_path": "gno.land/r/aib/ibc/apps/transfer"
+//   },
+//   {
+//     "type": "fungible_token_packet",
+//     "attrs": [
+//       {
+//         "key": "sender",
+//         "value": "0x5f67a5398d91087d1b37a8a43436196a7830867f"
+//       },
+//       {
+//         "key": "receiver",
+//         "value": "g1v9kxjcm9ta047h6lta047h6lta047h6lzd40gh"
+//       },
+//       {
+//         "key": "denom",
+//         "value": "0x457df1a9866af7b6a78eeba9291fc3e58b4d864b"
+//       },
+//       {
+//         "key": "amount",
+//         "value": "2000000"
+//       },
+//       {
+//         "key": "memo",
+//         "value": ""
+//       },
+//       {
+//         "key": "success",
+//         "value": "true"
+//       },
+//       {
+//         "key": "shift",
+//         "value": "12"
+//       },
+//       {
+//         "key": "wire_amount",
+//         "value": "2000000000000000000"
+//       }
+//     ],
+//     "pkg_path": "gno.land/r/aib/ibc/apps/transfer"
+//   },
+//   {
+//     "type": "route_credit",
+//     "attrs": [
+//       {
+//         "key": "route",
+//         "value": "ethereum-1"
+//       },
+//       {
+//         "key": "packet",
+//         "value": "ethereum-1/00000000000000000007"
+//       },
+//       {
+//         "key": "denom",
+//         "value": "ibc/2495500BDD01666856D26EE034DB2F940FD4DA91239F4D5C7AE1E9D07538CFFE"
+//       },
+//       {
+//         "key": "receiver",
+//         "value": "g1v9kxjcm9ta047h6lta047h6lta047h6lzd40gh"
+//       },
+//       {
+//         "key": "amount",
+//         "value": "2000000"
+//       },
+//       {
+//         "key": "booked",
+//         "value": "claim"
+//       },
+//       {
+//         "key": "shift",
+//         "value": "12"
+//       }
+//     ],
+//     "pkg_path": "gno.land/r/aib/ibc/apps/transfer"
+//   },
+//   {
+//     "type": "Transfer",
+//     "attrs": [
+//       {
+//         "key": "token",
+//         "value": "gno.land/r/aib/ibc/apps/transfer.IBC-1.0000001"
+//       },
+//       {
+//         "key": "from",
+//         "value": ""
+//       },
+//       {
+//         "key": "to",
+//         "value": "g1v9kxjcm9ta047h6lta047h6lta047h6lzd40gh"
+//       },
+//       {
+//         "key": "value",
+//         "value": "1999000"
+//       }
+//     ],
+//     "pkg_path": "gno.land/p/nt/grc20/v0"
+//   },
+//   {
+//     "type": "Transfer",
+//     "attrs": [
+//       {
+//         "key": "token",
+//         "value": "gno.land/r/aib/ibc/apps/transfer.IBC-1.0000001"
+//       },
+//       {
+//         "key": "from",
+//         "value": ""
+//       },
+//       {
+//         "key": "to",
+//         "value": "g1vdhkcmr9vd6x7ujlta047h6lta047h6lsp3m50"
+//       },
+//       {
+//         "key": "value",
+//         "value": "1000"
+//       }
+//     ],
+//     "pkg_path": "gno.land/p/nt/grc20/v0"
+//   },
+//   {
+//     "type": "route_claim",
+//     "attrs": [
+//       {
+//         "key": "route",
+//         "value": "ethereum-1"
+//       },
+//       {
+//         "key": "packet",
+//         "value": "ethereum-1/00000000000000000007"
+//       },
+//       {
+//         "key": "denom",
+//         "value": "ibc/2495500BDD01666856D26EE034DB2F940FD4DA91239F4D5C7AE1E9D07538CFFE"
+//       },
+//       {
+//         "key": "to",
+//         "value": "g1v9kxjcm9ta047h6lta047h6lta047h6lzd40gh"
+//       },
+//       {
+//         "key": "amount",
+//         "value": "1999000"
+//       },
+//       {
+//         "key": "fee",
+//         "value": "1000"
+//       },
+//       {
+//         "key": "shift",
+//         "value": "12"
+//       }
+//     ],
+//     "pkg_path": "gno.land/r/aib/ibc/apps/transfer"
+//   },
+//   {
+//     "type": "Decision",
+//     "attrs": [
+//       {
+//         "key": "id",
+//         "value": "5"
+//       },
+//       {
+//         "key": "kind",
+//         "value": "void"
+//       },
+//       {
+//         "key": "state",
+//         "value": "spent"
+//       },
+//       {
+//         "key": "route",
+//         "value": "ethereum-1"
+//       }
+//     ],
+//     "pkg_path": "gno.land/r/aib/ibc/ibcgov"
 //   }
 // ]
 
@@ -1163,8 +1383,8 @@ func main(cur realm) {
 // an unescrowed denom with a shift: ibcgov: controls: an unescrowed denom's token is gno-native: it takes no decimals and no shift
 // a shift past 28: ibcgov: controls: a shift is 0 to 28, not 29
 // configured: decimals 6 shift 12
-// another shift: ibcgov: a denom's unit is fixed by its first configuration: decimals 6, shift 12
-// other decimals: ibcgov: a denom's unit is fixed by its first configuration: decimals 6, shift 12
+// another shift: ibcgov: controls: a denom's unit is fixed by its first configuration: decimals 6, shift 12
+// other decimals: ibcgov: controls: a denom's unit is fixed by its first configuration: decimals 6, shift 12
 // the same unit, a lower supply cap, at once: 9000000000
 // 1.5 WETH to bob: success ack
 // one wei past a unit: error ack
@@ -1187,3 +1407,12 @@ func main(cur realm) {
 // return: wire amount 500000000000000000 record 500000 bob's vouchers: 999000
 // send record's shift: true
 // bob's vouchers after the refund: 1499000
+// accept a deficit of 5 ibc/2495500BDD01666856D26EE034DB2F940FD4DA91239F4D5C7AE1E9D07538CFFE on route ethereum-1 (incident inc-1) [unit ibc/2495500BDD01666856D26EE034DB2F940FD4DA91239F4D5C7AE1E9D07538CFFE=12]
+// an amount above int64: ibcgov: controls: amount: 9223372036854775808 is above 2^63 - 1
+// not canonical: ibcgov: an accepted deficit's amount is a positive canonical decimal, not "05"
+// GovCheck: unit ibc/2495500BDD01666856D26EE034DB2F940FD4DA91239F4D5C7AE1E9D07538CFFE=12 queued false refusal
+// applied in another unit: the decision's amounts are in (ibc/2495500BDD01666856D26EE034DB2F940FD4DA91239F4D5C7AE1E9D07538CFFE=9), the route counts them in (ibc/2495500BDD01666856D26EE034DB2F940FD4DA91239F4D5C7AE1E9D07538CFFE=12)
+// applied naming no unit: the decision's amounts are in no unit, the route counts them in (ibc/2495500BDD01666856D26EE034DB2F940FD4DA91239F4D5C7AE1E9D07538CFFE=12)
+// 2 WETH to alice: success ack
+// claimed: 1
+// void recorded after the payout: spent: controls: ethereum-1/00000000000000000007 cannot be voided that way as it stands

@@ -125,7 +125,7 @@ func decided(id int64) string {
 func main(cur realm) {
 	route := setupRoute(cur)
 	alias := transfer.GRC20Alias(token)
-	execute(cur, govern(cur, ibcgov.NewSetDenomRequest(cross(cur), route, alias, "unescrow", 10_000, 0, 20, 2, 25_000, 40, 10_000, "0x0000000000000000000000000000000000c0ffee", 0, 0)))
+	execute(cur, govern(cur, ibcgov.NewSetDenomRequest(cross(cur), route, alias, "unescrow", "10000", "0", "20", "2", "25000", "40", "10000", "0x0000000000000000000000000000000000c0ffee", 0, 0)))
 	transferAddr := chain.PackageAddress(transfer.PkgPath)
 	grc20test.Mint(cross(cur), sender, 5_000)
 	grc20test.Approve(cross(cur), sender, transferAddr, 1_000)
@@ -139,7 +139,7 @@ func main(cur realm) {
 
 	println("builder, payee the transfer realm:", revive(func() { ibcgov.NewSweepRequest(cross(cur), route, key, transferAddr.String()) }))
 	testing.SetRealm(testing.NewCodeRealm("gno.land/r/aib/ibc/ibcgov"))
-	refusal := transfer.GovApply(cross(cur), controls.OpSweep, controls.Params{Route: route, Keys: []string{key}, To: transferAddr}.Encode())
+	refusal := transfer.GovApply(cross(cur), controls.OpSweep, controls.Params{Route: route, Keys: []string{key}, To: transferAddr}.Gov(controls.OpSweep).Encode())
 	testing.SetRealm(testing.NewCodeRealm("gno.land/r/aib/main"))
 	e, _ = controlsView().Sweep(route, key)
 	println("applied anyway:", refusal, "| entry still owed:", !e.Paid && !e.Voided, "| realm holds", grc20test.BalanceOf(transferAddr))
@@ -149,7 +149,7 @@ func main(cur realm) {
 	// implementation registered during its delay is refused when it executes.
 	gov := chain.PackageAddress(ibcgov.PkgPath).String()
 	println("builder, payee ibcgov:", revive(func() { ibcgov.NewSweepRequest(cross(cur), route, key, gov) }))
-	println("credit builder, payee ibcgov:", revive(func() { ibcgov.NewCreditRequest(cross(cur), route, key, alias, gov, 500) }))
+	println("credit builder, payee ibcgov:", revive(func() { ibcgov.NewCreditRequest(cross(cur), route, key, alias, gov, "500") }))
 	const laterImpl = "gno.land/r/aib/ibc/apps/transfer/impl/v9x"
 	late := govern(cur, ibcgov.NewSweepRequest(cross(cur), route, key, chain.PackageAddress(laterImpl).String()))
 	testing.SetRealm(testing.NewCodeRealm(laterImpl))

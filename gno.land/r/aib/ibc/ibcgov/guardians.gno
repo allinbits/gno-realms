@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"gno.land/p/aib/decisions/v0"
-	"gno.land/p/aib/ibc/ics20/controls/v0"
+	"gno.land/p/aib/ibc/ics20/govop/v0"
 	"gno.land/r/aib/ibc/core"
 )
 
@@ -178,7 +178,7 @@ func foldFlags(g *routeGov, from string, t int64) int {
 				x.at = f.at
 			}
 			for _, key := range f.keys {
-				if !contains(x.keys, key) && len(x.keys) < controls.MaxKeys {
+				if !contains(x.keys, key) && len(x.keys) < govop.MaxKeys {
 					x.keys = append(x.keys, key)
 				}
 			}
@@ -367,11 +367,11 @@ func updateHold(g *routeGov, t int64) {
 // parseSuspects reads the packet keys a payouts flag names.
 func parseSuspects(s string) []string {
 	keys := splitList(s)
-	if len(keys) > controls.MaxKeys {
-		panic("ibcgov: a flag names at most " + strconv.Itoa(controls.MaxKeys) + " packets")
+	if len(keys) > govop.MaxKeys {
+		panic("ibcgov: a flag names at most " + strconv.Itoa(govop.MaxKeys) + " packets")
 	}
 	for _, k := range keys {
-		if _, _, ok := controls.ParsePacketKey(k); !ok {
+		if _, _, ok := govop.ParsePacketKey(k); !ok {
 			panic("ibcgov: not a packet key: " + k)
 		}
 	}
@@ -466,8 +466,8 @@ func pruneFlag(g *routeGov, k string, f *flag) {
 // storage. Each route has its own cursor and flags: pruning one never walks
 // another's.
 func PruneFlags(cur realm, route string, n int) int {
-	if n <= 0 || n > controls.MaxKeys {
-		panic("ibcgov: prune 1 to " + strconv.Itoa(controls.MaxKeys) + " entries a call")
+	if n <= 0 || n > govop.MaxKeys {
+		panic("ibcgov: prune 1 to " + strconv.Itoa(govop.MaxKeys) + " entries a call")
 	}
 	g := mustGov(route)
 	var stale []string
@@ -609,7 +609,7 @@ func checkProvisional(key string) string {
 	case core.IsClientRetiredAny(key):
 		return key + " is retired"
 	}
-	if rd := transferView(); rd.Valid() && (rd.RouteOf(key) != "" || rd.RetiredRouteOf(key) != "") {
+	if rd := transferView(); rd != nil && (rd.RouteOf(key) != "" || rd.RetiredRouteOf(key) != "") {
 		return key + " is a route's client already"
 	}
 	if refusal := checkClaim(key, key); refusal != "" {

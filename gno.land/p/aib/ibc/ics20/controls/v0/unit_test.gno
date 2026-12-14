@@ -143,34 +143,6 @@ func TestUnitFixed(t *testing.T) {
 	}
 }
 
-// The unit crosses the governance codec, and a value out of range is refused.
-func TestUnitCodec(t *testing.T) {
-	m := mintCfg()
-	m.Decimals, m.Shift = 6, 12
-	p := Params{Route: "ethereum-1", Denom: "ibc/WBTC", Config: m}
-	got, err := DecodeParams(p.Encode())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Config != m {
-		t.Fatalf("decoded %+v", got.Config)
-	}
-	// Both upper bounds decode; one past either is refused, each on its own.
-	m.Decimals, m.Shift = MaxDecimals, MaxShift
-	p.Config = m
-	if got, err := DecodeParams(p.Encode()); err != nil || got.Config != m {
-		t.Fatalf("the upper bounds: %+v, %v", got.Config, err)
-	}
-	for _, c := range [][2]int{{MaxDecimals + 1, 0}, {0, MaxShift + 1}} {
-		m.Decimals, m.Shift = c[0], c[1]
-		p.Config = m
-		_, err := DecodeParams(p.Encode())
-		if err == nil || err.Error() != "controls: params: decimals or shift out of range" {
-			t.Fatalf("decimals %d shift %d: %v", c[0], c[1], err)
-		}
-	}
-}
-
 // A route's losses are counted per denom, never summed across denoms of
 // different units: the route JSON gives the number of denoms with an open
 // or unresolved loss, and each denom its own amounts and shift.

@@ -108,9 +108,9 @@ func chainRoute(cur realm, id uint64) string {
 func setDenom(cur realm, route, denom, kind string) string {
 	r := revive(func() {
 		if kind == "mint" {
-			govern(cur, ibcgov.NewSetDenomRequest(cross(cur), route, denom, kind, 4_000, 10_000, 10, 1, 0, 0, 4_000, "", 0, 0))
+			govern(cur, ibcgov.NewSetDenomRequest(cross(cur), route, denom, kind, "4000", "10000", "10", "1", "0", "0", "4000", "", 0, 0))
 		} else {
-			govern(cur, ibcgov.NewSetDenomRequest(cross(cur), route, denom, kind, 4_000, 0, 10, 1, 1_000, 1, 4_000, "0x00000000000000000000000000000000000c0001", 0, 0))
+			govern(cur, ibcgov.NewSetDenomRequest(cross(cur), route, denom, kind, "4000", "0", "10", "1", "1000", "1", "4000", "0x00000000000000000000000000000000000c0001", 0, 0))
 		}
 	})
 	if r == nil {
@@ -135,7 +135,7 @@ func main(cur realm) {
 	a := chainRoute(cur, 1)
 	b := chainRoute(cur, 2)
 	const token = "0x1000000000000000000000000000000000203b0d"
-	execute(cur, govern(cur, ibcgov.NewSetDenomRequest(cross(cur), a, token, "mint", 4_000, 10_000, 10, 1, 0, 0, 4_000, "", 0, 0)))
+	execute(cur, govern(cur, ibcgov.NewSetDenomRequest(cross(cur), a, token, "mint", "4000", "10000", "10", "1", "0", "0", "4000", "", 0, 0)))
 	voucher := ics20.NewDenom(token, ics20.NewHop("transfer", a)).IBCDenom()
 	// A key of the namespace before any voucher exists.
 	next := transfer.GRC20Alias(transfer.PkgPath) + ".IBC-1"
@@ -153,12 +153,12 @@ func main(cur realm) {
 	// The transfer app checks again when the configuration applies, below
 	// ibcgov's checks: the same configurations, applied directly as ibcgov,
 	// are refused there too.
-	mint := controls.Params{Route: b, Denom: voucher, Config: controls.DenomConfig{Kind: "mint", CapFloor: 4_000, SupplyCap: 10_000, Fee: 10, FeeFloor: 1, RefundCap: 4_000}}
-	escrow := controls.Params{Route: b, Denom: transfer.GRC20Alias(key), Config: controls.DenomConfig{Kind: "unescrow", CapFloor: 4_000, Fee: 10, FeeFloor: 1, SendMax: 1_000, SendMin: 1, RefundCap: 4_000, Remote: "0x00000000000000000000000000000000000c0001"}}
+	mint := controls.Params{Route: b, Denom: voucher, Unit: voucher + "=0", Config: controls.DenomConfig{Kind: "mint", CapFloor: 4_000, SupplyCap: 10_000, Fee: 10, FeeFloor: 1, RefundCap: 4_000}}
+	escrow := controls.Params{Route: b, Denom: transfer.GRC20Alias(key), Unit: transfer.GRC20Alias(key) + "=0", Config: controls.DenomConfig{Kind: "unescrow", CapFloor: 4_000, Fee: 10, FeeFloor: 1, SendMax: 1_000, SendMin: 1, RefundCap: 4_000, Remote: "0x00000000000000000000000000000000000c0001"}}
 	testing.SetRealm(testing.NewCodeRealm(ibcgov.PkgPath))
-	r1 := transfer.GovApply(cross(cur), controls.OpDenom, mint.Encode())
+	r1 := transfer.GovApply(cross(cur), controls.OpDenom, mint.Gov(controls.OpDenom).Encode())
 	testing.SetRealm(testing.NewCodeRealm(ibcgov.PkgPath))
-	r2 := transfer.GovApply(cross(cur), controls.OpDenom, escrow.Encode())
+	r2 := transfer.GovApply(cross(cur), controls.OpDenom, escrow.Gov(controls.OpDenom).Encode())
 	testing.SetRealm(testing.NewCodeRealm("gno.land/r/aib/main"))
 	println("applied directly, A's voucher on B:", r1)
 	println("applied directly, A's voucher alias on B:", r2)

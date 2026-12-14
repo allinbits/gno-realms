@@ -2,6 +2,7 @@ package controls
 
 import (
 	"encoding/hex"
+	"errors"
 	"strconv"
 	"strings"
 
@@ -458,4 +459,19 @@ func (rd Reader) LossesJSON(route, from string) string {
 		l := v.(*Loss)
 		return LossJSON(*l, rt.ShiftOf(l.Denom))
 	})
+}
+
+// GovCheck validates a governance operation against the route's records,
+// changing nothing (Registry.Check), and gives its unit stamp (Route.Unit).
+func (rd Reader) GovCheck(op string, p Params) (unit string, queued bool, err error) {
+	if rd.r == nil {
+		return "", false, errors.New("controls: no route controls")
+	}
+	if queued, err = rd.r.Check(op, p); err != nil {
+		return "", false, err
+	}
+	if rt := rd.r.Route(p.Route); rt != nil {
+		unit = rt.Unit(op, p)
+	}
+	return unit, queued, nil
 }

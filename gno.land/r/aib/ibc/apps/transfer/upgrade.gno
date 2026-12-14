@@ -94,10 +94,13 @@ type ControlsLogic interface {
 	// route: sent is the send envelope of a direct user call (a native
 	// denom), empty otherwise (a GRC20, taken from the caller's allowance).
 	Recapitalize(_ int, rlm realm, sent []chain.Coin, route string, id int64)
-	// GovApply applies a governance operation; it returns "" when applied
-	// and the reason otherwise, which spends the decision. Only ibcgov's
-	// calls reach it.
+	// GovApply applies a governance operation (params in the govop
+	// format); it returns "" when applied and the reason otherwise, which
+	// spends the decision. Only ibcgov's calls reach it.
 	GovApply(_ int, rlm realm, op string, params []byte) string
+	// GovCheck validates a governance operation without applying it: see
+	// the proxy's GovCheck. Read-only.
+	GovCheck(op string, params []byte) (unit string, queued bool, refusal string)
 }
 
 var (

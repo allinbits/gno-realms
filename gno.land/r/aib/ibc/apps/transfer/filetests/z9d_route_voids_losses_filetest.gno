@@ -143,7 +143,7 @@ func decided(id int64) string {
 // recapitalization, a reduction or an accepted deficit is decided.
 func main(cur realm) {
 	route := setupRoute(cur)
-	execute(cur, govern(cur, ibcgov.NewSetDenomRequest(cross(cur), route, "ugnot", "unescrow", 10_000, 0, 20, 2, 25_000, 40, 10_000, "0x0000000000000000000000000000000000c0ffee", 0, 0)))
+	execute(cur, govern(cur, ibcgov.NewSetDenomRequest(cross(cur), route, "ugnot", "unescrow", "10000", "0", "20", "2", "25000", "40", "10000", "0x0000000000000000000000000000000000c0ffee", 0, 0)))
 	execute(cur, govern(cur, ibcgov.NewSetSeatsRequest(cross(cur), govRoute, "0:"+string(guardian))))
 	send(cur, route, 20_000, 20_020, ethReceiver)
 
@@ -187,7 +187,7 @@ func main(cur realm) {
 	println("carol:", state(route, 4), "|", totals(route))
 
 	// Recapitalization: authorized by a decision, paid by anyone.
-	execute(cur, govern(cur, ibcgov.NewRecapitalizeRequest(cross(cur), route, "ugnot", 2_000, "inc-1")))
+	execute(cur, govern(cur, ibcgov.NewRecapitalizeRequest(cross(cur), route, "ugnot", "2000", "inc-1")))
 	r, _ := controlsView().Recap(route, 1)
 	println("recap:", r.ID, r.Amount, r.Paid)
 	println("wrong amount:", revive(func() { recapitalize(cur, route, 1, 1_999) }))
@@ -198,26 +198,26 @@ func main(cur realm) {
 
 	// An authorization whose funding fell through is revoked, at once, and
 	// its payment refused (Codex round 2 #6).
-	execute(cur, govern(cur, ibcgov.NewRecapitalizeRequest(cross(cur), route, "ugnot", 300, "inc-1")))
+	execute(cur, govern(cur, ibcgov.NewRecapitalizeRequest(cross(cur), route, "ugnot", "300", "inc-1")))
 	println("revoke:", decided(govern(cur, ibcgov.NewRevokeRecapRequest(cross(cur), route, 2))))
 	println("stale payment:", revive(func() { recapitalize(cur, route, 2, 300) }))
 	testing.SetOriginSend(nil)
 	testing.SetRealm(testing.NewCodeRealm("gno.land/r/aib/main"))
 
 	// An accepted deficit closes the rest; the route reopens.
-	execute(cur, govern(cur, ibcgov.NewAcceptDeficitRequest(cross(cur), route, "ugnot", 500, "inc-1")))
+	execute(cur, govern(cur, ibcgov.NewAcceptDeficitRequest(cross(cur), route, "ugnot", "500", "inc-1")))
 	println(totals(route), "| closed:", controlsView().LossClosed(route))
 
 	// A loss a reconciliation recognized, paid here (a receive no claim or
 	// sweep entry represents), and a liability reduction against it.
-	execute(cur, govern(cur, ibcgov.NewRecordLossRequest(cross(cur), route, "ethereum-1/00000000000000000099", "ugnot", 100, "gno", "inc-2", "forged-delivery")))
+	execute(cur, govern(cur, ibcgov.NewRecordLossRequest(cross(cur), route, "ethereum-1/00000000000000000099", "ugnot", "100", "gno", "inc-2", "forged-delivery")))
 	println(totals(route))
 	// The forged receive voided above has its loss booked: a recorded loss of
 	// it is refused, so its payout is in the ledger once (Codex round 9 #3).
-	again := govern(cur, ibcgov.NewRecordLossRequest(cross(cur), route, controls.PacketKey(route, 1), "ugnot", 2500, "gno", "inc-2", "forged-delivery"))
+	again := govern(cur, ibcgov.NewRecordLossRequest(cross(cur), route, controls.PacketKey(route, 1), "ugnot", "2500", "gno", "inc-2", "forged-delivery"))
 	execute(cur, again)
 	println("the voided receive's loss recorded again:", decided(again), "|", totals(route))
-	execute(cur, govern(cur, ibcgov.NewReduceRequest(cross(cur), route, controls.PacketKey(route, 4), 100, "inc-2")))
+	execute(cur, govern(cur, ibcgov.NewReduceRequest(cross(cur), route, controls.PacketKey(route, 4), "100", "inc-2")))
 	println("carol:", state(route, 4), "|", totals(route))
 
 	// Sweep entries are paid only by decision.
@@ -226,7 +226,7 @@ func main(cur realm) {
 	println("sweep paid:", e.Paid, e.PaidTo == string(carol))
 
 	// A credit by vote needs a packet received with a success ack.
-	credit := govern(cur, ibcgov.NewCreditRequest(cross(cur), route, "ethereum-1/00000000000000000042", "ugnot", string(carol), 100))
+	credit := govern(cur, ibcgov.NewCreditRequest(cross(cur), route, "ethereum-1/00000000000000000042", "ugnot", string(carol), "100"))
 	execute(cur, credit)
 	println("credit:", decided(credit))
 
@@ -234,16 +234,16 @@ func main(cur realm) {
 	// ledger is authoritative, so a reduction against it is refused and
 	// spent; only an accepted deficit resolves it (main ADR design review r21
 	// #1, code review r60 #4).
-	execute(cur, govern(cur, ibcgov.NewRecordLossRequest(cross(cur), route, "ethereum-1/00000000000000000098", "ugnot", 50, "ethereum", "inc-3", "collision")))
+	execute(cur, govern(cur, ibcgov.NewRecordLossRequest(cross(cur), route, "ethereum-1/00000000000000000098", "ugnot", "50", "ethereum", "inc-3", "collision")))
 	// Withholding a claim under the mirror's incident books no loss: it
 	// applies, the mirror's losses unchanged (code review r61 #1).
 	withhold := govern(cur, ibcgov.NewVoidRequest(cross(cur), route, controls.PacketKey(route, 4), false, "inc-3"))
 	execute(cur, withhold)
 	println("withhold under a mirror:", decided(withhold), "|", state(route, 4), "|", totals(route))
-	reduce := govern(cur, ibcgov.NewReduceRequest(cross(cur), route, controls.PacketKey(route, 4), 50, "inc-3"))
+	reduce := govern(cur, ibcgov.NewReduceRequest(cross(cur), route, controls.PacketKey(route, 4), "50", "inc-3"))
 	execute(cur, reduce)
 	println("reduce against a mirror:", decided(reduce))
-	accept := govern(cur, ibcgov.NewAcceptDeficitRequest(cross(cur), route, "ugnot", 50, "inc-3"))
+	accept := govern(cur, ibcgov.NewAcceptDeficitRequest(cross(cur), route, "ugnot", "50", "inc-3"))
 	execute(cur, accept)
 	println("accept the mirror:", decided(accept), "| closed:", controlsView().LossClosed(route))
 }
@@ -253,7 +253,7 @@ func main(cur realm) {
 // void named: applied - void
 // alice: forged paid 2500 of 3000 | owed 1500 withheld 0 swept 10 lost 2500 unrecovered 2500
 // {"entries":[{"key":"ethereum-1/00000000000000000001","direction":"recv","denom":"ugnot","shift":0,"amount":2500,"chain":"gno","incident":"inc-1","cause":"forged payout"}],"next":""}
-// restore forged: ibcgov: ethereum-1/00000000000000000001 is no withheld claim
+// restore forged: ibcgov: controls: ethereum-1/00000000000000000001 is no withheld claim
 // payouts flagged: false | closed: true | claims paid: 0
 // void not named: pending - queued 7 days
 // carol: withheld paid 2500 of 4000 | owed 0 withheld 1500 swept 10 lost 2500 unrecovered 2500

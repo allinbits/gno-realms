@@ -35,7 +35,7 @@ import (
 
 	"gno.land/p/aib/encoding/ethaddr/v0"
 
-	"gno.land/p/aib/ibc/host/v0"
+	"gno.land/p/aib/ibc/ics20/govop/v0"
 	"gno.land/p/nt/avl/v0"
 	"gno.land/p/nt/ufmt/v0"
 )
@@ -49,7 +49,7 @@ const (
 	// a reopening looks at.
 	ReopenBatch = 64
 	// MaxKeys is the most packet keys one decision names.
-	MaxKeys = 64
+	MaxKeys = govop.MaxKeys
 	// PageLines is how many entries a page lists.
 	PageLines = 100
 	// MaxOpenRecaps is the most unpaid recapitalization authorizations an
@@ -74,27 +74,12 @@ const (
 )
 
 // PacketKey is the key of a packet on a client: the client id, "/", and the
-// sequence in 20 decimal digits, so keys sort by sequence.
-func PacketKey(clientID string, sequence uint64) string {
-	s := strconv.FormatUint(sequence, 10)
-	return clientID + "/" + strings.Repeat("0", 20-len(s)) + s
-}
+// sequence in 20 decimal digits, so keys sort by sequence (govop.PacketKey).
+func PacketKey(clientID string, sequence uint64) string { return govop.PacketKey(clientID, sequence) }
 
-// ParsePacketKey splits a packet key; ok is false for anything else,
-// including a client part that is not a valid client identifier.
+// ParsePacketKey splits a packet key (govop.ParsePacketKey).
 func ParsePacketKey(key string) (clientID string, sequence uint64, ok bool) {
-	i := strings.LastIndex(key, "/")
-	if i <= 0 || len(key)-i-1 != 20 {
-		return "", 0, false
-	}
-	if host.ClientIdentifierValidator(key[:i]) != nil {
-		return "", 0, false
-	}
-	seq, err := strconv.ParseUint(key[i+1:], 10, 64)
-	if err != nil || seq == 0 {
-		return "", 0, false
-	}
-	return key[:i], seq, true
+	return govop.ParsePacketKey(key)
 }
 
 // clientOfKey is the client id of key, the key of a stored send record:

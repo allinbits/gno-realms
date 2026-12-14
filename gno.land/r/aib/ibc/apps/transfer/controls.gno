@@ -71,10 +71,11 @@ func Recapitalize(cur realm, route string, id int64) {
 	mustControls().Recapitalize(0, cur, sent, route, id)
 }
 
-// GovApply applies a governance operation of the route controls (see
-// gno.land/p/aib/ibc/ics20/controls/v0, OpEnroll...). Only the ibcgov realm
-// calls it, with a decision's parameters; it returns "" when applied and the
-// reason otherwise.
+// GovApply applies a governance operation of the route controls. Only the
+// ibcgov realm calls it, with a decision's parameters in the format of
+// gno.land/p/aib/ibc/ics20/govop/v0 (named string fields: ibcgov depends on
+// no implementation's types); it returns "" when applied and the reason
+// otherwise.
 func GovApply(cur realm, op string, params []byte) string {
 	assertGovernance(cur, "gov_apply")
 	// An implementation without the controls (a later one that drops them)
@@ -87,9 +88,50 @@ func GovApply(cur realm, op string, params []byte) string {
 	return c.GovApply(0, cur, op, params)
 }
 
+// GovCheck asks the active implementation about a governance operation
+// without applying it (ADR pr6375 §5.5): refusal is why it would be refused
+// against the state as it stands ("" if it would not), queued whether it
+// must wait the 7-day delay whatever ibcgov's own rule (a new denom, a denom
+// change that loosens), and unit the unit stamp of its amounts, an opaque
+// string ibcgov records with the decision and the implementation checks
+// again when it applies. ibcgov asks when it builds a decision and when it
+// records it. Read-only; anyone may call it.
+func GovCheck(op string, params []byte) (unit string, queued bool, refusal string) {
+	c, ok := mustImpl().(ControlsLogic)
+	if !ok {
+		return "", false, "the active implementation " + implVersion + " keeps no route controls"
+	}
+	return c.GovCheck(op, params)
+}
+
+// RouteView is the route topology the governance realm reads: plain strings,
+// no implementation's types, so a later implementation answers it too.
+type RouteView interface {
+	// RouteOf is the key of the route whose current client is clientID,
+	// or "".
+	RouteOf(clientID string) string
+	// RetiredRouteOf is the key of the route a replacement retired
+	// clientID from, or "".
+	RetiredRouteOf(clientID string) string
+	// Client is the current client of route, or "".
+	Client(route string) string
+	// Replaced lists the clients replacements retired from route.
+	Replaced(route string) []string
+}
+
+// Routes is the active implementation's route topology, nil when it keeps
+// no route controls.
+func Routes() RouteView {
+	v, ok := store.ExtView("controls").(RouteView)
+	if !ok {
+		return nil
+	}
+	return v
+}
+
 // ExtView returns the read-only view of an implementation's extension state
-// (see Store.ExtView), nil if none: for the route controls, under
-// "controls", a gno.land/p/aib/ibc/ics20/controls/v0 Reader.
+// (see Store.ExtView), nil if none. Its type is the implementation's: the
+// governance realm reads Routes and GovCheck instead.
 func ExtView(key string) any {
 	return store.ExtView(key)
 }
