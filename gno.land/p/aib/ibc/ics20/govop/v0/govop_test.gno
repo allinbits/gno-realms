@@ -56,6 +56,11 @@ func TestDecodeRefuses(t *testing.T) {
 		{"truncated", good[:len(good)-1], "govop: "},
 		{"too many fields", wire.NewWriter().Uvarint(MaxFields + 1).Bytes(), "more than 32 fields"},
 		{"too large", make([]byte, MaxSize+1), "above 16384 bytes"},
+		// A varint padded with a continuation byte, in each prefix: the
+		// field count, a name's length, a value's length.
+		{"padded count", []byte{0x80, 0x00}, "not the canonical encoding"},
+		{"padded name length", []byte{0x01, 0x81, 0x00, 'a', 0x01, 'x'}, "not the canonical encoding"},
+		{"padded value length", []byte{0x01, 0x01, 'a', 0x81, 0x00, 'x'}, "not the canonical encoding"},
 	}
 	for _, c := range cases {
 		_, err := Decode(c.bz)

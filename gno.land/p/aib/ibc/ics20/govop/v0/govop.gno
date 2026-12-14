@@ -156,7 +156,8 @@ func (p Params) Encode() []byte {
 }
 
 // Decode reads what Encode writes, refusing anything else: names out of
-// order or repeated, an empty name, too many fields, trailing bytes.
+// order or repeated, an empty name, too many fields, trailing bytes, a
+// length or count written in more bytes than it needs.
 func Decode(bz []byte) (Params, error) {
 	if len(bz) > MaxSize {
 		return Params{}, errors.New("govop: params above " + strconv.Itoa(MaxSize) + " bytes")
@@ -183,6 +184,12 @@ func Decode(bz []byte) (Params, error) {
 	}
 	if !r.Done() {
 		return Params{}, errors.New("govop: trailing bytes")
+	}
+	// The wire reader takes a varint longer than it need be: only the
+	// encoding Encode writes is taken, so equal parameters have one
+	// encoding.
+	if string(p.Encode()) != string(bz) {
+		return Params{}, errors.New("govop: not the canonical encoding")
 	}
 	return p, nil
 }

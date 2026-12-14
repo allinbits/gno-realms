@@ -148,13 +148,15 @@ func FromGov(op string, g govop.Params) (Params, error) {
 		if len(f) != 3 {
 			return Params{}, errors.New("controls: a settlement item is sequence:action:amount, not " + s)
 		}
-		seq, e1 := parseInt64(f[0])
-		action, e2 := parseInt64(f[1])
+		// A sequence is a packet's, uint64; an amount is this
+		// implementation's, int64.
+		seq, e1 := strconv.ParseUint(f[0], 10, 64)
+		action, e2 := strconv.ParseUint(f[1], 10, 8)
 		amount, e3 := parseInt64(f[2])
-		if e1 != nil || e2 != nil || e3 != nil || action > 255 {
+		if e1 != nil || e2 != nil || e3 != nil || !govop.IsAmount(f[0]) || !govop.IsAmount(f[1]) {
 			return Params{}, errors.New("controls: not a settlement item: " + s)
 		}
-		p.Items = append(p.Items, SettleItem{Seq: uint64(seq), Action: uint8(action), Amount: amount})
+		p.Items = append(p.Items, SettleItem{Seq: seq, Action: uint8(action), Amount: amount})
 	}
 	return p, nil
 }

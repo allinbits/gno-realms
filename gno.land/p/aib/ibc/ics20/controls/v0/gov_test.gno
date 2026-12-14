@@ -47,6 +47,13 @@ func TestGovRoundTrip(t *testing.T) {
 	if got := roundTrip(t, OpSettle, st); len(got.Items) != 2 || got.Items[0] != st.Items[0] || got.Items[1] != st.Items[1] || got.Client != "ethereum-2" {
 		t.Fatalf("settle: %+v", got)
 	}
+	// Sequences are uint64 across their whole range.
+	for _, seq := range []uint64{1<<63 - 1, 1 << 63, 1<<64 - 1} {
+		st.Items = []SettleItem{{Seq: seq, Action: SettleForgedReceive, Amount: 3}}
+		if got := roundTrip(t, OpSettle, st); len(got.Items) != 1 || got.Items[0] != st.Items[0] {
+			t.Fatalf("settle sequence %d: %+v", seq, got.Items)
+		}
+	}
 	if got := roundTrip(t, OpRevokeRecap, Params{Route: "ethereum-1", ID: 4}); got.ID != 4 || got.Amount != 0 {
 		t.Fatalf("revoke recap: %+v", got)
 	}
@@ -72,6 +79,8 @@ func TestFromGovRefuses(t *testing.T) {
 		{OpSettle, govop.New(govop.Items, "1:1"), "sequence:action:amount"},
 		{OpSettle, govop.New(govop.Items, "1:256:0"), "not a settlement item"},
 		{OpSettle, govop.New(govop.Items, "01:1:0"), "not a settlement item"},
+		{OpSettle, govop.New(govop.Items, "18446744073709551616:1:0"), "not a settlement item"},
+		{OpSettle, govop.New(govop.Items, "1:01:0"), "not a settlement item"},
 		{OpDenom, govop.New(govop.Decimals, "19"), "a voucher has 0 to 18 decimals, not 19"},
 		{OpDenom, govop.New(govop.Shift, "29"), "a shift is 0 to 28, not 29"},
 	}
