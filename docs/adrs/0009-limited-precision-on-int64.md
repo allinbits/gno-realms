@@ -33,7 +33,7 @@ PR kept, gno pinned to gnolang/gno#6375, and five pieces on top.
 
 ### 1. The unit (P1)
 
-A minted denom's configuration has `Decimals` and `Shift` (0 to 28): one
+A minted denom's configuration has `Decimals` (0 to 18) and `Shift` (0 to 28): one
 voucher base unit is 10^`Shift` base units of the token. Launch rule:
 `Decimals = min(token decimals, 6)`. Both are fixed by the denom's first
 configuration (`checkSetDenom`, and the builder). At the packet boundary

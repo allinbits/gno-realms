@@ -364,8 +364,11 @@ from the first block, the governor yields right after the deployment.
    - Configure `decimals = min(the token's decimals, 6)` and
      `shift = the token's decimals − decimals` (an 18-decimal token: 6 and
      12; a 6-decimal token: 6 and 0). Fewer decimals for a token whose whole
-     supply would not fit 2^63 − 1 at 6. Every amount of the request (caps,
-     fee, refund cap) is then in units of 10^shift base units.
+     supply would not fit 2^63 − 1 at 6. Check the bounds before proposing:
+     decimals is 0 to 18 and shift 0 to 28, so a token of more than 34
+     decimals takes more than 6 here (the request is refused otherwise).
+     Every amount of the request (caps, fee, refund cap) is then in units
+     of 10^shift base units.
    - The unit is fixed by the denom's first configuration: check it during
      the 7 days before the enablement executes. A later request naming
      another unit is refused.
