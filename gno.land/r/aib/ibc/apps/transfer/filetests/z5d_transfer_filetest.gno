@@ -32,7 +32,7 @@ func main(cur realm) {
 
 	denom := "gno.land/r/aib/ibc/apps/testing/grc20test." + grc20test.Slug
 	testing.SetRealm(testing.NewUserRealm("g1wymu47drhr0kuq2098m792lytgtj2nyx77yrsm"))
-	transfer.Transfer(cross(cur), clientID, "atone1user", denom, 100, uint64(time.Now().Add(time.Hour).Unix()), "")
+	transfer.Transfer(cross(cur), clientID, "atone1user", denom, "100", uint64(time.Now().Add(time.Hour).Unix()), "")
 }
 
 // Error:

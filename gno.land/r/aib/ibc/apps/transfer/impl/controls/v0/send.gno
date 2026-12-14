@@ -85,9 +85,13 @@ func checkRecipient(rt *controls.Route, receiver, token string) {
 
 // Transfer, on a route, applies the send-side controls, builds an ABI packet, sends it and
 // writes the send record.
-func (l *routes) Transfer(_ int, rlm realm, sent []chain.Coin, clientID, receiver, denom string, amount int64, timeoutTimestamp uint64, memo string) (
+func (l *routes) Transfer(_ int, rlm realm, sent []chain.Coin, clientID, receiver, denom, amountStr string, timeoutTimestamp uint64, memo string) (
 	packet types.MsgSendPacket, sequence uint64,
 ) {
+	amount, err := ics20.ParseAmount64(amountStr)
+	if err != nil {
+		panic(err)
+	}
 	rt := l.routeOf(0, rlm, clientID)
 	rt = mustRoute(rt, clientID)
 	sender := unsafe.OriginCaller()

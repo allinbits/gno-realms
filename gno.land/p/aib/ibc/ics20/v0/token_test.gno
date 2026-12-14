@@ -49,3 +49,15 @@ func TestTokenToCoin(t *testing.T) {
 		})
 	}
 }
+
+func TestParseAmount64(t *testing.T) {
+	for s, want := range map[string]int64{"1": 1, "42": 42, "9223372036854775807": 9223372036854775807} {
+		got, err := ics20.ParseAmount64(s)
+		urequire.NoError(t, err)
+		uassert.Equal(t, want, got)
+	}
+	for _, s := range []string{"", "0", "01", "-1", "+1", " 1", "1 ", "1.0", "1e3", "0x10", "9223372036854775808", "99999999999999999999"} {
+		_, err := ics20.ParseAmount64(s)
+		uassert.Error(t, err, s)
+	}
+}

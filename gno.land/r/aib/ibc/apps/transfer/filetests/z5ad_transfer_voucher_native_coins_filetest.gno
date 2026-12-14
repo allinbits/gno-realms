@@ -54,7 +54,7 @@ func main(cur realm) {
 	// is burnt.
 	testing.SetRealm(testing.NewUserRealm(owner))
 	testing.SetOriginSend(chain.NewCoins(chain.NewCoin("ugnot", 100)))
-	transfer.Transfer(cross(cur), clientID, "atone1user", voucherDenom, 100, uint64(time.Now().Add(time.Hour).Unix()), "memo")
+	transfer.Transfer(cross(cur), clientID, "atone1user", voucherDenom, "100", uint64(time.Now().Add(time.Hour).Unix()), "memo")
 
 	// Reached only if the guard is missing.
 	println("\nvoucher balance after:", transfer.VoucherBalanceOf(voucherDenom, owner))

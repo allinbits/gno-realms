@@ -123,7 +123,7 @@ func main(cur realm) {
 	println("----------- assert render voucher balance before SendPacket")
 	println(transfer.Render("voucher/" + voucherDenom + "/balance/" + receiver.String()))
 
-	transfer.Transfer(cross(cur), clientID, "atone1user", voucherDenom, 100, uint64(time.Now().Add(time.Hour).Unix()), "")
+	transfer.Transfer(cross(cur), clientID, "atone1user", voucherDenom, "100", uint64(time.Now().Add(time.Hour).Unix()), "")
 
 	println("\nsigner voucher balance after SendPacket:", transfer.VoucherBalanceOf(voucherDenom, receiver))
 	println("----------- assert render voucher after SendPacket")

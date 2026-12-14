@@ -84,7 +84,7 @@ func send(cur realm, route string, amount, coins int64, receiver string) uint64 
 	testing.IssueCoins(chain.PackageAddress(transfer.PkgPath), chain.NewCoins(chain.NewCoin("ugnot", coins)))
 	testing.SetRealm(testing.NewUserRealm(sender))
 	testing.SetOriginSend(chain.NewCoins(chain.NewCoin("ugnot", coins)))
-	_, seq := transfer.Transfer(cross(cur), route, receiver, "ugnot", amount, uint64(time.Now().Add(time.Hour).Unix()), "")
+	_, seq := transfer.Transfer(cross(cur), route, receiver, "ugnot", strconv.FormatInt(amount, 10), uint64(time.Now().Add(time.Hour).Unix()), "")
 	testing.SetOriginSend(nil)
 	testing.SetRealm(testing.NewCodeRealm("gno.land/r/aib/main"))
 	return seq
@@ -164,10 +164,10 @@ func main(cur realm) {
 	// recipient is credited under its canonical spelling, which can spend it,
 	// and an uppercase spender's allowance is its canonical one's.
 	testing.SetRealm(testing.NewUserRealm(carol))
-	transfer.VoucherSend(cross(cur), voucher, address(strings.ToUpper(string(bob))), 40)
-	transfer.VoucherApprove(cross(cur), voucher, address(strings.ToUpper(string(bob))), 10)
+	transfer.VoucherSend(cross(cur), voucher, address(strings.ToUpper(string(bob))), "40")
+	transfer.VoucherApprove(cross(cur), voucher, address(strings.ToUpper(string(bob))), "10")
 	testing.SetRealm(testing.NewUserRealm(bob))
-	transfer.VoucherSend(cross(cur), voucher, carol, 15)
+	transfer.VoucherSend(cross(cur), voucher, carol, "15")
 	testing.SetRealm(testing.NewCodeRealm("gno.land/r/aib/main"))
 	token := grc20reg.Get(transfer.PkgPath + "." + transfer.VoucherSymbol(voucher))
 	println("bob's vouchers:", transfer.VoucherBalanceOf(voucher, bob), "| bob's allowance from carol:", token.Allowance(carol, bob),

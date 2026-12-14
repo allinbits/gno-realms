@@ -44,7 +44,7 @@ func main(cur realm) {
 	println("\nreceiver voucher balance after RecvPacket:", transfer.VoucherBalanceOf(voucherDenom, signer))
 
 	testing.SetRealm(testing.NewUserRealm(signer))
-	transfer.Transfer(cross(cur), clientID, "atone1user", voucherDenom, 100, uint64(time.Now().Add(time.Hour).Unix()), "memo")
+	transfer.Transfer(cross(cur), clientID, "atone1user", voucherDenom, "100", uint64(time.Now().Add(time.Hour).Unix()), "memo")
 
 	println("\nreceiver voucher balance after Transfer:", transfer.VoucherBalanceOf(voucherDenom, signer))
 }

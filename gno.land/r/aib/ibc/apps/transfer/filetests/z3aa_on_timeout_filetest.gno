@@ -126,7 +126,7 @@ func main(cur realm) {
 	// Now send the voucher tokens back (burn)
 	testing.SetRealm(testing.NewUserRealm(signer))
 	println("signer voucher balance before SendPacket:", transfer.VoucherBalanceOf(voucherDenom, signer))
-	sendPacket, sequence := transfer.Transfer(cross(cur), clientID, "atone1user", voucherDenom, 100, uint64(time.Now().Add(10*time.Minute).Unix()), "")
+	sendPacket, sequence := transfer.Transfer(cross(cur), clientID, "atone1user", voucherDenom, "100", uint64(time.Now().Add(10*time.Minute).Unix()), "")
 	println("\nsigner voucher balance after SendPacket:", transfer.VoucherBalanceOf(voucherDenom, signer))
 
 	// Change block time to after the timeout

@@ -56,7 +56,7 @@ func main(cur realm) {
 	sender := testutils.TestAddress("sender")
 	testing.SetRealm(testing.NewUserRealm(sender))
 	testing.SetOriginSend(chain.NewCoins(chain.NewCoin("ugnot", 100)))
-	transfer.Transfer(cross(cur), clientID, "atone1user", "ugnot", 100, uint64(time.Now().Add(time.Hour).Unix()), "")
+	transfer.Transfer(cross(cur), clientID, "atone1user", "ugnot", "100", uint64(time.Now().Add(time.Hour).Unix()), "")
 	testing.SetOriginSend(nil)
 
 	receiverUpper := strings.ToUpper(receiver.String())

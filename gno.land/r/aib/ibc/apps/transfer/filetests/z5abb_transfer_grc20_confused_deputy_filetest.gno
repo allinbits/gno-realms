@@ -36,7 +36,7 @@ func main(cur realm) {
 	grc20test.Approve(cross(cur), owner, transferAppAddr, 100)
 
 	denom := "gno.land/r/aib/ibc/apps/testing/grc20test." + grc20test.Slug
-	transfer.Transfer(cross(cur), clientID, "atone1user", denom, 100, uint64(time.Now().Add(time.Hour).Unix()), "")
+	transfer.Transfer(cross(cur), clientID, "atone1user", denom, "100", uint64(time.Now().Add(time.Hour).Unix()), "")
 }
 
 // Error:

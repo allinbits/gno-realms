@@ -81,7 +81,7 @@ func send(cur realm, route string, amount, coins int64, receiver string) uint64 
 	testing.IssueCoins(chain.PackageAddress(transfer.PkgPath), chain.NewCoins(chain.NewCoin("ugnot", coins)))
 	testing.SetRealm(testing.NewUserRealm(sender))
 	testing.SetOriginSend(chain.NewCoins(chain.NewCoin("ugnot", coins)))
-	_, seq := transfer.Transfer(cross(cur), route, receiver, "ugnot", amount, uint64(time.Now().Add(time.Hour).Unix()), "")
+	_, seq := transfer.Transfer(cross(cur), route, receiver, "ugnot", strconv.FormatInt(amount, 10), uint64(time.Now().Add(time.Hour).Unix()), "")
 	testing.SetOriginSend(nil)
 	testing.SetRealm(testing.NewCodeRealm("gno.land/r/aib/main"))
 	return seq
@@ -129,7 +129,7 @@ func claim(cur realm, route, denom string) int {
 // sendVoucher sends bob's vouchers back to Ethereum.
 func sendVoucher(cur realm, route, receiver, voucher string, amount int64) uint64 {
 	testing.SetRealm(testing.NewUserRealm(bob))
-	_, seq := transfer.Transfer(cross(cur), route, receiver, voucher, amount, uint64(time.Now().Add(time.Hour).Unix()), "")
+	_, seq := transfer.Transfer(cross(cur), route, receiver, voucher, strconv.FormatInt(amount, 10), uint64(time.Now().Add(time.Hour).Unix()), "")
 	testing.SetRealm(testing.NewCodeRealm("gno.land/r/aib/main"))
 	return seq
 }

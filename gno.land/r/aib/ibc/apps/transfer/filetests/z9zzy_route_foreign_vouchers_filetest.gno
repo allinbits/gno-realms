@@ -91,7 +91,7 @@ func status(r types.RecvPacketResult) string {
 // sendAs sends 100 of denom from bob over route to an Ethereum receiver.
 func sendAs(cur realm, route, denom string) {
 	testing.SetRealm(testing.NewUserRealm(bob))
-	transfer.Transfer(cross(cur), route, "0x5f67a5398d91087d1b37a8a43436196a7830867f", denom, 100, uint64(time.Now().Add(time.Hour).Unix()), "")
+	transfer.Transfer(cross(cur), route, "0x5f67a5398d91087d1b37a8a43436196a7830867f", denom, "100", uint64(time.Now().Add(time.Hour).Unix()), "")
 	testing.SetRealm(testing.NewCodeRealm("gno.land/r/aib/main"))
 }
 

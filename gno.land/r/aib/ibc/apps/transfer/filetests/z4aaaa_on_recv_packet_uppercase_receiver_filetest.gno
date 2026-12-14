@@ -134,7 +134,7 @@ func main(cur realm) {
 	// a balance the recipient's own address could not spend.
 	other := testutils.TestAddress("other")
 	testing.SetRealm(testing.NewUserRealm(receiver))
-	transfer.VoucherSend(cross(cur), voucherDenom, address(strings.ToUpper(other.String())), 40)
+	transfer.VoucherSend(cross(cur), voucherDenom, address(strings.ToUpper(other.String())), "40")
 	testing.SetRealm(testing.NewCodeRealm("gno.land/r/aib/main"))
 	println("other's vouchers:", transfer.VoucherBalanceOf(voucherDenom, other),
 		"| under the uppercase spelling (40 in the base):", transfer.VoucherBalanceOf(voucherDenom, address(strings.ToUpper(other.String()))))

@@ -83,7 +83,7 @@ func send(cur realm, route string, amount, coins int64, receiver string) uint64 
 	testing.IssueCoins(chain.PackageAddress(transfer.PkgPath), chain.NewCoins(chain.NewCoin("ugnot", coins)))
 	testing.SetRealm(testing.NewUserRealm(sender))
 	testing.SetOriginSend(chain.NewCoins(chain.NewCoin("ugnot", coins)))
-	_, seq := transfer.Transfer(cross(cur), route, receiver, "ugnot", amount, uint64(time.Now().Add(time.Hour).Unix()), "")
+	_, seq := transfer.Transfer(cross(cur), route, receiver, "ugnot", strconv.FormatInt(amount, 10), uint64(time.Now().Add(time.Hour).Unix()), "")
 	testing.SetOriginSend(nil)
 	testing.SetRealm(testing.NewCodeRealm("gno.land/r/aib/main"))
 	return seq
@@ -147,7 +147,7 @@ func claim(cur realm, route, denom string) int {
 // sendVoucher sends bob's vouchers back to Ethereum.
 func sendVoucher(cur realm, route, receiver, voucher string, amount int64) uint64 {
 	testing.SetRealm(testing.NewUserRealm(bob))
-	_, seq := transfer.Transfer(cross(cur), route, receiver, voucher, amount, uint64(time.Now().Add(time.Hour).Unix()), "")
+	_, seq := transfer.Transfer(cross(cur), route, receiver, voucher, strconv.FormatInt(amount, 10), uint64(time.Now().Add(time.Hour).Unix()), "")
 	testing.SetRealm(testing.NewCodeRealm("gno.land/r/aib/main"))
 	return seq
 }
@@ -246,6 +246,14 @@ func main(cur realm) {
 		panic(err)
 	}
 	println("return: wire amount", data.Amount, "record", rec.Amount, "bob's vouchers:", transfer.VoucherBalanceOf(voucher, bob))
+	// The proxy takes amounts as decimal strings (ADR pr6375 §5.5); this
+	// implementation reads them as positive canonical int64s (Transfer's
+	// refusal: z0cc).
+	println("send of 01 vouchers:", try(func() {
+		testing.SetRealm(testing.NewUserRealm(bob))
+		transfer.VoucherSend(cross(cur), voucher, alice, "01")
+	}))
+	testing.SetRealm(testing.NewCodeRealm("gno.land/r/aib/main"))
 	sends := transfer.Render("routes/" + route + "/sends")
 	println("send record's shift:", strings.Contains(sends, `"denom":"`+voucher+`","shift":12,`))
 
@@ -1409,6 +1417,7 @@ func main(cur realm) {
 // home shows the shift: true
 // {"entries":[{"key":"ethereum-1/00000000000000000001","denom":"ibc/2495500BDD01666856D26EE034DB2F940FD4DA91239F4D5C7AE1E9D07538CFFE","shift":12,"to":"g1vfhkyh6lta047h6lta047h6lta047h6l03vdhu","amount":1500000,"paid":1500000,"reduced":0,"fee":1000,"state":"done","by":"packet","at":1236987094,"height":123,"seq":1}],"next":""}
 // return: wire amount 500000000000000000 record 500000 bob's vouchers: 999000
+// send of 01 vouchers: amount "01" is not a positive canonical decimal
 // send record's shift: true
 // bob's vouchers after the refund: 1499000
 // accept a deficit of 5 ibc/2495500BDD01666856D26EE034DB2F940FD4DA91239F4D5C7AE1E9D07538CFFE on route ethereum-1 (incident inc-1) [unit ibc/2495500BDD01666856D26EE034DB2F940FD4DA91239F4D5C7AE1E9D07538CFFE=12]

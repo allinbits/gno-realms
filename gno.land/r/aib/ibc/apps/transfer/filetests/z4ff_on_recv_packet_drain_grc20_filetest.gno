@@ -67,7 +67,7 @@ func main(cur realm) {
 	grc20test.Mint(cross(cur), sender, 1000)
 	grc20test.Approve(cross(cur), sender, transferAppAddr, 100)
 	testing.SetRealm(testing.NewUserRealm(sender))
-	transfer.Transfer(cross(cur), clientAID, "atone1user", denomKey, 100,
+	transfer.Transfer(cross(cur), clientAID, "atone1user", denomKey, "100",
 		uint64(time.Now().Add(time.Hour).Unix()), "")
 
 	// --- Attacker client B. ---

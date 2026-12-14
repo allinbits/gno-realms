@@ -45,7 +45,7 @@ func main(cur realm) {
 	println("allowance before VoucherApprove:", token.Allowance(owner, spender))
 
 	testing.SetRealm(testing.NewUserRealm(owner))
-	transfer.VoucherApprove(cross(cur), voucherDenom, spender, 40)
+	transfer.VoucherApprove(cross(cur), voucherDenom, spender, "40")
 
 	println("allowance after VoucherApprove:", token.Allowance(owner, spender))
 }

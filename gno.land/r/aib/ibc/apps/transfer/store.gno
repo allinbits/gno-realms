@@ -661,14 +661,15 @@ func getVoucher(ibcDenom string) *voucher {
 	return v.(*voucher)
 }
 
-// VoucherBalanceOf returns the balance of a voucher token for a given address.
-// Returns 0 if the token does not exist.
-func VoucherBalanceOf(ibcDenom string, addr address) int64 {
+// VoucherBalanceOf returns the balance of a voucher token for a given
+// address, as a decimal string in the voucher's base units; "0" if the token
+// does not exist.
+func VoucherBalanceOf(ibcDenom string, addr address) string {
 	inst := getVoucher(ibcDenom)
 	if inst == nil {
-		return 0
+		return "0"
 	}
-	return inst.token.BalanceOf(addr)
+	return strconv.FormatInt(inst.token.BalanceOf(addr), 10)
 }
 
 // DenomPath is the trace of the IBC denom ibcDenom as this chain keys it

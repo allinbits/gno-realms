@@ -49,7 +49,7 @@ func main(cur realm) {
 
 	// Transfer is invoked while the immediate caller is a realm, not the user.
 	// The guard must reject it before any voucher is moved.
-	transfer.Transfer(cross(cur), clientID, "atone1user", voucherDenom, 100, uint64(time.Now().Add(time.Hour).Unix()), "memo")
+	transfer.Transfer(cross(cur), clientID, "atone1user", voucherDenom, "100", uint64(time.Now().Add(time.Hour).Unix()), "memo")
 
 	// Reached only if the guard is missing.
 	println("\nvoucher balance after:", transfer.VoucherBalanceOf(voucherDenom, owner))

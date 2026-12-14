@@ -55,7 +55,7 @@ func main(cur realm) {
 
 	testing.SetRealm(testing.NewUserRealm("g1wymu47drhr0kuq2098m792lytgtj2nyx77yrsm"))
 	testing.SetOriginSend(chain.NewCoins(chain.NewCoin("ugnot", 100)))
-	transfer.Transfer(cross(cur), clientID, "atone1user", "ugnot", 100, uint64(time.Now().Add(time.Hour).Unix()), "memo")
+	transfer.Transfer(cross(cur), clientID, "atone1user", "ugnot", "100", uint64(time.Now().Add(time.Hour).Unix()), "memo")
 	println(transfer.Render("total_escrow/ugnot"))
 
 	testing.SetRealm(testing.NewCodeRealm(self))
@@ -64,7 +64,7 @@ func main(cur realm) {
 	testing.SetRealm(testing.NewUserRealm("g1wymu47drhr0kuq2098m792lytgtj2nyx77yrsm"))
 	testing.SetOriginSend(chain.NewCoins(chain.NewCoin("ugnot", 5)))
 	println("send to", eth, "(router:", core.IsRouterClient(eth), "):", revive(func() {
-		transfer.Transfer(cross(cur), eth, "0x00000000000000000000000000000000000000aa", "ugnot", 5, uint64(time.Now().Add(time.Hour).Unix()), "")
+		transfer.Transfer(cross(cur), eth, "0x00000000000000000000000000000000000000aa", "ugnot", "5", uint64(time.Now().Add(time.Hour).Unix()), "")
 	}))
 	println(transfer.Render("total_escrow/ugnot"))
 

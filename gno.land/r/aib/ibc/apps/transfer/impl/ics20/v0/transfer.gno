@@ -19,9 +19,13 @@ import (
 // read the send envelope (sent), so sent describes coins that landed at the
 // proxy and unsafe.OriginCaller is the packet sender. The proxy clears the
 // recorded send on every exit path.
-func (l *logic) Transfer(_ int, rlm realm, sent []chain.Coin, clientID, receiver, denom string, amount int64, timeoutTimestamp uint64, memo string) (
+func (l *logic) Transfer(_ int, rlm realm, sent []chain.Coin, clientID, receiver, denom, amountStr string, timeoutTimestamp uint64, memo string) (
 	packet types.MsgSendPacket, sequence uint64,
 ) {
+	amount, err := ics20.ParseAmount64(amountStr)
+	if err != nil {
+		panic(err)
+	}
 	// A router client is served by the route controls alone (impl/controls),
 	// which keep the send record its acknowledgement or timeout settles
 	// against. Installed alone, this app escrows nothing for one: a send it

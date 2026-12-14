@@ -41,7 +41,7 @@ func main(cur realm) {
 	println("recipient voucher balance before VoucherSend:", transfer.VoucherBalanceOf(voucherDenom, recipient))
 
 	testing.SetRealm(testing.NewUserRealm(signer))
-	transfer.VoucherSend(cross(cur), voucherDenom, recipient, 40)
+	transfer.VoucherSend(cross(cur), voucherDenom, recipient, "40")
 
 	println("signer voucher balance after VoucherSend:", transfer.VoucherBalanceOf(voucherDenom, signer))
 	println("recipient voucher balance after VoucherSend:", transfer.VoucherBalanceOf(voucherDenom, recipient))
