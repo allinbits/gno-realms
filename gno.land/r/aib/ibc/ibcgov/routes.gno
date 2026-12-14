@@ -7,6 +7,7 @@ import (
 
 	"gno.land/p/aib/encoding/ethaddr/v0"
 	"gno.land/p/aib/ibc/ics20/govop/v0"
+	"gno.land/p/aib/jsonmd/v0"
 	"gno.land/p/aib/ibc/ics20/v0"
 	"gno.land/r/aib/ibc/apps/transfer"
 	"gno.land/r/aib/ibc/core"
@@ -204,8 +205,13 @@ func (rp *routeParams) stampUnit(p govop.Params, text string) string {
 		panic("ibcgov: " + refusal)
 	}
 	rp.p = p.With(govop.Unit, unit)
+	if len(rp.p.Encode()) > govop.MaxSize || len(rp.p.Names()) > govop.MaxFields {
+		panic("ibcgov: the operation's parameters with their unit stamp exceed the format's bounds (" +
+			strconv.Itoa(govop.MaxFields) + " fields, " + strconv.Itoa(govop.MaxSize) + " bytes)")
+	}
 	if unit != "" {
-		text += " [unit " + unit + "]"
+		// The stamp is the implementation's, opaque here: shown inert.
+		text += " [unit " + jsonmd.Text(unit) + "]"
 	}
 	return text
 }
@@ -988,10 +994,9 @@ func NewTransferOpRequest(cur realm, route, op, fields string) Request {
 			panic("ibcgov: field " + name + " named twice")
 		}
 		p = p.With(name, value)
-		names = append(names, name+"="+value)
-	}
-	if len(p.Encode()) > govop.MaxSize || len(p.Names()) > govop.MaxFields {
-		panic("ibcgov: the fields exceed the operation format's bounds")
+		// A value is free-form: shown inert in the proposal and the
+		// decision's text, recorded as given.
+		names = append(names, name+"="+jsonmd.Text(value))
 	}
 	text := "transfer operation " + strconv.Quote(op)
 	if route != "" {

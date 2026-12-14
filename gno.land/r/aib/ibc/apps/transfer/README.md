@@ -22,7 +22,7 @@ func Transfer(
     clientID string,           // IBC client on this chain (e.g. "07-tendermint-1")
     receiver string,           // recipient address on destination chain
     denom string,              // token denomination (see table above)
-    amount int64,              // amount to transfer
+    amount string,             // amount to transfer: a positive canonical decimal, in base units
     timeoutTimestamp uint64,   // unix seconds after which the packet times out
     memo string,               // arbitrary memo included in the IBC packet
 ) (packet types.MsgSendPacket, sequence uint64)
@@ -334,7 +334,7 @@ gnokey query vm/qrender -data "gno.land/r/aib/ibc/apps/transfer:total_escrow/ugn
 Amounts in these JSON renders are written as JSON numbers converted from
 float64: an integer above 2^53 (9007199254740992) can lose precision
 (9007199254740993 renders as 9007199254740992). Read exact values from Gno
-code: `VoucherBalanceOf(ibcDenom, addr)` for a balance, the voucher token's
+code: `VoucherBalanceOf(ibcDenom, addr)` for a balance (a decimal string), the voucher token's
 `TotalSupply()` (via grc20reg) for a supply, and the route controls' totals
 for an Ethereum route.
 
@@ -342,8 +342,11 @@ for an Ethereum route.
 
 ### VoucherBalanceOf
 
-Query the balance of a voucher token for a given address. Returns 0 if the
-voucher does not exist.
+Query the balance of a voucher token for a given address, as a decimal
+string in the voucher's base units. Returns "0" if the voucher does not
+exist. Every voucher helper names the voucher by its key (`VoucherKeyOf`):
+its IBC denom for the first voucher of a denom, which is every voucher this
+code line creates.
 
 ```gno
 balance := transfer.VoucherBalanceOf("ibc/CAEF9C...", addr)
@@ -354,7 +357,7 @@ balance := transfer.VoucherBalanceOf("ibc/CAEF9C...", addr)
 Send an IBC voucher token to another Gno address:
 
 ```gno
-transfer.VoucherSend(cross(cur), "ibc/CAEF9C...", recipient, 100)
+transfer.VoucherSend(cross(cur), "ibc/CAEF9C...", recipient, "100")
 ```
 
 ```
@@ -370,7 +373,7 @@ gnokey maketx call -pkgpath gno.land/r/aib/ibc/apps/transfer -func VoucherSend \
 Set a spender allowance for an IBC voucher token:
 
 ```gno
-transfer.VoucherApprove(cross(cur), "ibc/CAEF9C...", spender, 100)
+transfer.VoucherApprove(cross(cur), "ibc/CAEF9C...", spender, "100") // "0" withdraws it
 ```
 
 ```

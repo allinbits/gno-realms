@@ -2,6 +2,7 @@
 package later
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -122,6 +123,33 @@ func main(cur realm) {
 	println("what reached it:", decided(id))
 	println("refused when built:", revive(func() { ibcgov.NewTransferOpRequest(cross(cur), "", "set precision", "shift=9") }))
 
+	// The bounds hold with the unit stamp: 31 fields and the stamp fit the
+	// format's 32, a 32nd field does not; and an encoding that fits only
+	// without the stamp is refused when built, never left to fail later.
+	fields := func(n int) string {
+		lines := []string{"denom=ibc/X"}
+		for i := 1; i < n; i++ {
+			lines = append(lines, "f"+strconv.Itoa(i)+"=v")
+		}
+		return strings.Join(lines, "\n")
+	}
+	println("31 fields:", revive(func() { ibcgov.NewTransferOpRequest(cross(cur), "", "set precision", fields(31)) }) == nil)
+	println("32 fields:", revive(func() { ibcgov.NewTransferOpRequest(cross(cur), "", "set precision", fields(32)) }))
+	unstamped := func(l int) int {
+		return len(govop.New("denom", "ibc/X", "big", strings.Repeat("a", l)).Encode())
+	}
+	l := govop.MaxSize - 64
+	for unstamped(l+1) <= govop.MaxSize {
+		l++
+	}
+	// unstamped(l) is the largest that fits without the stamp.
+	println("fits only without the stamp:", unstamped(l) <= govop.MaxSize, revive(func() {
+		ibcgov.NewTransferOpRequest(cross(cur), "", "set precision", "denom=ibc/X\nbig="+strings.Repeat("a", l))
+	}))
+	// A free-form value is shown inert: no link or markup in the proposal.
+	r = ibcgov.NewTransferOpRequest(cross(cur), "", "set precision", "denom=ibc/X\nnote=[click](https://example.com) **bold**")
+	println(r.Description())
+
 	// A holder operation, with the caller as the holder.
 	testing.SetRealm(testing.NewUserRealm(bob))
 	println(transfer.HolderOp(cross(cur), "convert", "5"))
@@ -134,4 +162,8 @@ func main(cur realm) {
 // executed: applied - set precision
 // what reached it: spent - spent: received denom=ibc/X fail=yes shift=9 unit=ibc/X=12
 // refused when built: ibcgov: set precision names a denom
+// 31 fields: true
+// 32 fields: ibcgov: the operation's parameters with their unit stamp exceed the format's bounds (32 fields, 16384 bytes)
+// fits only without the stamp: true ibcgov: the operation's parameters with their unit stamp exceed the format's bounds (32 fields, 16384 bytes)
+// transfer operation "set precision": denom=ibc/X; note=\[click\]\(https://example\.com\) \*\*bold\*\* [unit ibc/X=12]
 // convert 5 for g1vfhkyh6lta047h6lta047h6lta047h6l03vdhu
