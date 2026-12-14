@@ -236,6 +236,14 @@ func TestGovMirrorAmounts(t *testing.T) {
 	if _, e := read(OpLoss, mirror.With(govop.Amount, strings.Repeat("9", 37))); e == "" {
 		t.Fatal("a mirror past the wide bound")
 	}
+	// A mirrored loss is one packet's release: 2^96 - 1 is taken, 2^96 is
+	// refused when the decision is built, not spent after its delay.
+	if _, e := read(OpLoss, mirror.With(govop.Amount, MaxWireAmount)); e != "" {
+		t.Fatalf("a mirror of the packet bound: %q", e)
+	}
+	if _, e := read(OpLoss, mirror.With(govop.Amount, "79228162514264337593543950336")); !strings.Contains(e, "at most "+MaxWireAmount) {
+		t.Fatalf("a mirror past the packet bound: %q", e)
+	}
 	// The mirror booked: accepting its deficit is in base units too.
 	if err := rt.RecordMirrorLoss(pk(3), "ibc/WBTC", wei, "m", "collision"); err != nil {
 		t.Fatal(err)

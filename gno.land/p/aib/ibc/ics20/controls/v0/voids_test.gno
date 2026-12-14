@@ -1439,3 +1439,54 @@ func TestRoutesPaged(t *testing.T) {
 		t.Fatalf("second page: %d routes", strings.Count(second, `"route":`))
 	}
 }
+
+// A reopening accepts mirrored losses as well as owned ones, each in its own
+// unit, through every batch, a mirror booked behind the cursor included; the
+// route opens only once neither kind is left (ADR pr6375 §5.5).
+func TestReopenAcceptsMirrors(t *testing.T) {
+	r, rt := newRoute(t)
+	replaceReady(r, "ethereum-1", "ethereum-2", 0, 1000)
+	n := ReopenBatch + 5
+	for i := 0; i < n; i++ {
+		if err := rt.RecordLoss(pk(uint64(1000+i)), "ugnot", 1, ChainGno, "inc-"+itoa(int64(1000+i)), "collision"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const wei = "1180591620717411303424" // 2^70
+	if err := rt.RecordMirrorLoss(pk(1), "ugnot", wei, "m-1", "collision"); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.RecordMirrorLoss(pk(2), "ibc/WETH", MaxWireAmount, "m-2", "collision"); err != nil {
+		t.Fatal(err)
+	}
+	accepted, done, err := rt.Reopen()
+	if err != nil || done || !rt.ExposureClosed() {
+		t.Fatalf("one batch: %d %v %v", accepted, done, err)
+	}
+	total := accepted
+	// A mirror booked between batches, on an incident behind the cursor.
+	if err := rt.RecordMirrorLoss(pk(3), "ugnot", "7", "a-late", "collision"); err != nil {
+		t.Fatal(err)
+	}
+	for !done {
+		var a int64
+		if a, done, err = rt.ContinueReopen(); err != nil {
+			t.Fatal(err)
+		}
+		total += a
+	}
+	ugnot, weth := rt.Denom("ugnot"), rt.Denom("ibc/WETH")
+	if total != int64(n+3) || rt.IsClosed() || rt.ExposureClosed() || rt.UnresolvedDenoms() != 0 {
+		t.Fatalf("accepted %d incidents of %d, closed %v, exposure closed %v, unresolved denoms %d", total, n+3, rt.IsClosed(), rt.ExposureClosed(), rt.UnresolvedDenoms())
+	}
+	if ugnot.Totals.Accepted != int64(n) || ugnot.Totals.Unresolved() != 0 ||
+		ugnot.Mirror.Accepted() != "1180591620717411303431" || ugnot.Mirror.HasUnresolved() ||
+		weth.Mirror.Accepted() != MaxWireAmount || weth.Mirror.HasUnresolved() {
+		t.Fatalf("ugnot %+v mirrored %s/%s, weth mirrored %s", ugnot.Totals, ugnot.Mirror.Accepted(), ugnot.Mirror.Unresolved(), weth.Mirror.Accepted())
+	}
+	for _, inc := range []string{"m-1", "a-late"} {
+		if it := rt.Incident("ugnot", inc); it.Mirrored.HasUnresolved() || it.OpenUnresolved != 0 {
+			t.Fatalf("incident %s left: %+v", inc, it)
+		}
+	}
+}

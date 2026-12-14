@@ -335,8 +335,15 @@ func (r *Registry) Check(op string, p Params) (queued bool, err error) {
 		// Only a mirror's amount, in Ethereum's base units, may pass int64.
 		mirror := (op == OpLoss && p.Chain == ChainEthereum) || (op == OpAccept && rt.Incident(p.Denom, p.Incident).Mirror)
 		if mirror {
-			if _, err := wideOfDecimal(p.AmountDec); err != nil {
+			w, err := wideOfDecimal(p.AmountDec)
+			if err != nil {
 				return false, err
+			}
+			// A mirrored loss is one packet's release: at most the route's
+			// bound, as RecordMirrorLoss requires; an acceptance may cover
+			// many.
+			if op == OpLoss && (w.isZero() || wireAbove(p.AmountDec, MaxWireAmount)) {
+				return false, errors.New("controls: a mirrored loss is a positive amount of at most " + MaxWireAmount + " base units, not " + p.AmountDec)
 			}
 		} else if p.AmountWide {
 			return false, errors.New("controls: amount: " + p.AmountDec + " is above 2^63 - 1")
