@@ -352,13 +352,13 @@ func (rt *Route) LossClosed() bool { return rt.hasUnresolved() }
 // restoring decision: denom by denom, never through a sum that could wrap.
 func (rt *Route) hasUnresolved() bool { return rt.unresolvedDenoms > 0 }
 
-// noteUnresolved keeps the count of denoms with an unresolved loss after
-// d's unresolved balance changed from was.
-func (rt *Route) noteUnresolved(d *Denom, was int64) {
-	switch now := d.Totals.OpenUnresolved; {
-	case was == 0 && now > 0:
+// noteUnresolved keeps the count of denoms with an unresolved loss, owned
+// or mirrored, after d's balances changed from was (d.hasUnresolved before).
+func (rt *Route) noteUnresolved(d *Denom, was bool) {
+	switch now := d.hasUnresolved(); {
+	case !was && now:
 		rt.unresolvedDenoms++
-	case was > 0 && now == 0:
+	case was && !now:
 		rt.unresolvedDenoms--
 	}
 }
@@ -372,8 +372,9 @@ func (rt *Route) noteUnresolved(d *Denom, was int64) {
 // recapitalized or reduced is recorded as an accepted deficit by the reopening
 // itself (§7.9) and every unpaid recapitalization authorization is revoked,
 // in bounded batches: the route opens when the last completes (see
-// ContinueReopen). It returns the deficit this batch accepted and whether the
-// route is open.
+// ContinueReopen). It returns how many incidents this batch accepted a
+// deficit on (never a sum: their denoms count in different units, and a
+// mirror in Ethereum's base units) and whether the route is open.
 func (rt *Route) Reopen() (int64, bool, error) {
 	if !rt.Closed {
 		return 0, false, errors.New("controls: route " + rt.Key + " is not closed")
@@ -425,8 +426,8 @@ func (rt *Route) reblock(client string) {
 
 // ContinueReopen runs the next bounded batch of a reopening a decision
 // started (ADR pr6375 §5.4 kind 13: a permissionless continuation); the route
-// opens when the last batch completes. It returns the deficit it accepted and
-// whether the route is open.
+// opens when the last batch completes. It returns how many incidents it
+// accepted a deficit on and whether the route is open.
 func (rt *Route) ContinueReopen() (int64, bool, error) {
 	if !rt.Reopening {
 		return 0, false, errors.New("controls: route " + rt.Key + " is not reopening")
@@ -446,10 +447,10 @@ func (rt *Route) reopenBatch() (int64, bool, error) {
 			return true
 		}
 		it := v.(*IncidentTotals)
-		if rest := it.OpenUnresolved; rest > 0 {
+		if it.OpenUnresolved > 0 || it.Mirrored.HasUnresolved() {
 			i := strings.Index(k, "|")
 			rt.acceptAll(k[:i], k[i+1:])
-			accepted = statAdd(accepted, rest)
+			accepted++
 		}
 		rt.reopenIncident = k
 		n++
@@ -611,7 +612,15 @@ type Denom struct {
 	refundSeq   int64
 
 	Totals Totals
+	// Mirror is the denom's balance of losses mirrored from Ethereum, in
+	// Ethereum's base units, apart from Totals' owned losses (ADR pr6375
+	// §5.5).
+	Mirror Mirrored
 }
+
+// hasUnresolved reports whether a loss of the denom waits for a restoring
+// decision: an owned one, or a mirror. Either keeps the route closed.
+func (d *Denom) hasUnresolved() bool { return d.Totals.OpenUnresolved > 0 || d.Mirror.HasUnresolved() }
 
 // Totals is a denom's accounting (ADR pr6375 §7.11's claim, refund and loss
 // terms, kept on chain so monitors read them at a pinned height).

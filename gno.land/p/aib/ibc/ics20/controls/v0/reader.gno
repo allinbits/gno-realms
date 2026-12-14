@@ -179,6 +179,17 @@ func (rd Reader) Totals(route, denom string) (Totals, bool) {
 	return Totals{}, false
 }
 
+// Mirrored is a denom's balance of losses mirrored from Ethereum, in its
+// base units (ADR pr6375 §5.5).
+func (rd Reader) Mirrored(route, denom string) (Mirrored, bool) {
+	if rt := rd.route(route); rt != nil {
+		if d := rt.Denom(denom); d != nil {
+			return d.Mirror, true
+		}
+	}
+	return Mirrored{}, false
+}
+
 // Claim is a claim by packet key.
 func (rd Reader) Claim(route, key string) (Claim, bool) {
 	if rt := rd.route(route); rt != nil {
@@ -334,7 +345,10 @@ func denomJSON(d *Denom) string {
 		",\"sweep_paid\":" + itoa(t.SweepPaid) + ",\"outstanding\":" + itoa(t.Outstanding) + ",\"returning\":" + itoa(t.Returning) + ",\"parked\":" + itoa(t.Parked) + ",\"proven_owed\":" + itoa(t.ProvenOwed) + ",\"in_flight\":" + itoa(t.InFlight) + ",\"sent\":" + itoa(t.Sent) +
 		",\"send_fees\":" + itoa(t.SendFees) + ",\"refunded\":" + itoa(t.Refunded) + ",\"queued_refunds\":" + itoa(t.QueuedRefunds) +
 		",\"lost\":" + itoa(t.Lost) + ",\"recapitalized\":" + itoa(t.Recapitalized) + ",\"reduced\":" + itoa(t.Reduced) +
-		",\"accepted\":" + itoa(t.Accepted) + ",\"unrecovered\":" + itoa(t.Unrecovered()) + ",\"unresolved\":" + itoa(t.Unresolved()) + "}}"
+		",\"accepted\":" + itoa(t.Accepted) + ",\"unrecovered\":" + itoa(t.Unrecovered()) + ",\"unresolved\":" + itoa(t.Unresolved()) + "}" +
+		// Losses mirrored from Ethereum, exact in its base units (shift 0),
+		// apart from the owned losses above (ADR pr6375 §5.5).
+		",\"mirrored\":{\"shift\":0,\"lost\":" + q(d.Mirror.Lost()) + ",\"accepted\":" + q(d.Mirror.Accepted()) + ",\"unresolved\":" + q(d.Mirror.Unresolved()) + "}}"
 }
 
 // ClaimJSON is a claim's JSON; shift is its denom's (ADR pr6375 §5.5): every
@@ -386,7 +400,13 @@ func packetJSON(p types.Packet) string {
 
 // LossJSON is a loss's JSON, with its denom's shift.
 func LossJSON(l Loss, shift int) string {
-	return "{\"key\":" + q(l.Key) + ",\"direction\":" + q(l.Direction) + ",\"denom\":" + q(l.Denom) + ",\"shift\":" + itoa(int64(shift)) + ",\"amount\":" + itoa(l.Amount) + ",\"chain\":" + q(l.Chain) +
+	// A mirror's amount is exact in Ethereum's base units (shift 0), a
+	// decimal string: it may pass int64 (ADR pr6375 §5.5).
+	amount := itoa(l.Amount)
+	if l.Base != "" {
+		shift, amount = 0, q(l.Base)
+	}
+	return "{\"key\":" + q(l.Key) + ",\"direction\":" + q(l.Direction) + ",\"denom\":" + q(l.Denom) + ",\"shift\":" + itoa(int64(shift)) + ",\"amount\":" + amount + ",\"chain\":" + q(l.Chain) +
 		",\"incident\":" + q(l.Incident) + ",\"cause\":" + q(l.Cause) + "}"
 }
 

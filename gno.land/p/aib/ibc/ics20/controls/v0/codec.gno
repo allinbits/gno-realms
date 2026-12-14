@@ -49,10 +49,16 @@ type Params struct {
 	Keys     []string
 	Forged   bool
 	Amount   int64
-	ID       int64
-	Config   DenomConfig
-	Items    []SettleItem
-	Height   int64
+	// AmountDec is the amount as the decision gave it, a canonical decimal.
+	// A loss or an accepted deficit of a mirror (losses paid on Ethereum,
+	// counted in its base units: ADR pr6375 §5.5) may pass int64: Amount is
+	// then 0 and AmountWide set, and Check refuses it for anything else.
+	AmountDec  string
+	AmountWide bool
+	ID         int64
+	Config     DenomConfig
+	Items      []SettleItem
+	Height     int64
 	// Unit is the operation's unit stamp as the decision recorded it
 	// (Route.Unit).
 	Unit string
@@ -123,7 +129,23 @@ func FromGov(op string, g govop.Params) (Params, error) {
 	default:
 		return Params{}, errors.New("controls: forged is true or false")
 	}
-	p.Amount, p.ID, p.Height = num(govop.Amount), num(govop.ID), num(govop.Height)
+	if s, ok := g.Get(govop.Amount); ok && (op == OpLoss || op == OpAccept) {
+		if !govop.IsAmount(s) {
+			return Params{}, errors.New("controls: amount: " + strconv.Quote(s) + " is not a canonical decimal")
+		}
+		p.AmountDec = s
+		if v, e := strconv.ParseInt(s, 10, 64); e == nil {
+			p.Amount = v
+		} else {
+			p.AmountWide = true
+		}
+	} else {
+		p.Amount = num(govop.Amount)
+		if ok {
+			p.AmountDec = s
+		}
+	}
+	p.ID, p.Height = num(govop.ID), num(govop.Height)
 	c := &p.Config
 	c.Kind, c.Remote = g.Str(govop.Kind), g.Str(govop.Remote)
 	c.CapFloor, c.SupplyCap, c.Fee, c.FeeFloor = num(govop.CapFloor), num(govop.SupplyCap), num(govop.Fee), num(govop.FeeFloor)
@@ -174,7 +196,7 @@ func (p Params) Gov(op string) govop.Params {
 	all := map[string]string{
 		govop.Route: p.Route, govop.Denom: p.Denom, govop.Key: p.Key, govop.Client: p.Client, govop.Chain: p.Chain,
 		govop.Incident: p.Incident, govop.Cause: p.Cause, govop.To: string(p.To), govop.Keys: strings.Join(p.Keys, ","),
-		govop.Forged: strconv.FormatBool(p.Forged), govop.Amount: i64(p.Amount), govop.ID: i64(p.ID),
+		govop.Forged: strconv.FormatBool(p.Forged), govop.Amount: amountDec(p), govop.ID: i64(p.ID),
 		govop.Items: strings.Join(items, ","), govop.Height: i64(p.Height),
 		govop.Kind: c.Kind, govop.CapFloor: i64(c.CapFloor), govop.SupplyCap: i64(c.SupplyCap), govop.Fee: i64(c.Fee),
 		govop.FeeFloor: i64(c.FeeFloor), govop.SendMax: i64(c.SendMax), govop.SendMin: i64(c.SendMin),
@@ -191,6 +213,14 @@ func (p Params) Gov(op string) govop.Params {
 		g = g.With(n, all[n])
 	}
 	return g
+}
+
+// amountDec is p's amount as a decimal: AmountDec when set, else Amount.
+func amountDec(p Params) string {
+	if p.AmountDec != "" {
+		return p.AmountDec
+	}
+	return strconv.FormatInt(p.Amount, 10)
 }
 
 // parseInt64 reads a canonical decimal of at most 2^63 - 1.
@@ -252,11 +282,17 @@ func (rt *Route) Unit(op string, p Params) string {
 	default:
 		return ""
 	}
+	// A mirror's amount is in Ethereum's base units: shift 0, whatever the
+	// denom's (ADR pr6375 §5.5).
+	mirror := (op == OpLoss && p.Chain == ChainEthereum) || (op == OpAccept && rt.Incident(p.Denom, p.Incident).Mirror)
 	var out []string
 	for denom := range set {
 		shift := p.Config.Shift // OpDenom's own, for a denom not configured yet
 		if d := rt.Denom(denom); d != nil {
 			shift = d.Config.Shift
+		}
+		if mirror {
+			shift = 0
 		}
 		out = append(out, denom+"="+strconv.Itoa(shift))
 	}
@@ -295,6 +331,15 @@ func (r *Registry) Check(op string, p Params) (queued bool, err error) {
 		// Its amount is in the denom's unit, which the route must know.
 		if rt.Denom(p.Denom) == nil {
 			return false, errors.New("controls: route " + rt.Key + " does not configure " + p.Denom)
+		}
+		// Only a mirror's amount, in Ethereum's base units, may pass int64.
+		mirror := (op == OpLoss && p.Chain == ChainEthereum) || (op == OpAccept && rt.Incident(p.Denom, p.Incident).Mirror)
+		if mirror {
+			if _, err := wideOfDecimal(p.AmountDec); err != nil {
+				return false, err
+			}
+		} else if p.AmountWide {
+			return false, errors.New("controls: amount: " + p.AmountDec + " is above 2^63 - 1")
 		}
 	case OpReduce:
 		if rt.claim(p.Key) == nil && rt.sweep(p.Key) == nil {

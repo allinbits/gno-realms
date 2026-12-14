@@ -591,7 +591,11 @@ transfer app then requires:
 - an amount that is a decimal integer of at most 2^256 - 1 and strictly
   positive read as an int256 (one at or above 2^255, an ABI uint256 word
   included, reads as negative and is refused). To be sent or credited it
-  must also fit int64 (at most 9,223,372,036,854,775,807);
+  must also fit int64 (at most 9,223,372,036,854,775,807); on an Ethereum
+  route, a minted denom's amount is in units of 10^shift base units (ADR
+  0009): a receive must be a whole number of units, at most 2^96 - 1 base
+  units and 2^63 - 1 units, and a voucher return carries its amount
+  followed by shift zeros;
 - a sender that is not blank, and a receiver that is not blank except on an
   Ethereum route, which books an undecodable receiver, blank included, as an
   owed sweep entry;

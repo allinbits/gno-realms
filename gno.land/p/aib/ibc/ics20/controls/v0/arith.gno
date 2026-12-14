@@ -1,5 +1,7 @@
 package controls
 
+import "gno.land/p/nt/ufmt/v0"
+
 // Checked arithmetic of the controls. Every int64 aggregate goes through one
 // of these, by what reads it:
 //
@@ -132,4 +134,71 @@ func wideMinus(w, o wide) wide {
 		panic("controls: a wide counter went negative")
 	}
 	return w
+}
+
+// widePlus is w plus o, exact.
+func widePlus(w, o wide) wide {
+	w.hi += o.hi
+	w.lo += o.lo
+	if w.lo >= wideBase {
+		w.lo -= wideBase
+		w.hi++
+	}
+	return w
+}
+
+// isZero reports whether the counter is 0.
+func (w wide) isZero() bool { return w.hi == 0 && w.lo == 0 }
+
+// maxWideDigits bounds a decimal read into a wide counter: 10^36 - 1 is
+// below 2^120, far within its range.
+const maxWideDigits = 36
+
+// wideOfDecimal reads s, a canonical decimal of at most 36 digits, as a wide
+// counter: the exact base units of a loss mirrored from Ethereum (ADR pr6375
+// §5.5), or of a deficit accepted on such losses.
+func wideOfDecimal(s string) (wide, error) {
+	if !canonicalDigits(s) || len(s) > maxWideDigits {
+		return wide{}, ufmt.Errorf("controls: %q is not a canonical decimal of at most %d digits", s, maxWideDigits)
+	}
+	var w wide
+	for i := 0; i < len(s); i++ {
+		w = w.times10()
+		w.add(int64(s[i] - '0'))
+	}
+	return w, nil
+}
+
+// times10 is the counter times 10, exact: lo is split at 2^31 so no product
+// overflows int64.
+func (w wide) times10() wide {
+	a, b := w.lo>>31, w.lo&(1<<31-1)
+	x := a * 10 // below 2^35
+	r := wide{hi: w.hi*10 + x>>31}
+	r.add((x&(1<<31-1))<<31 + b*10)
+	return r
+}
+
+// decimal writes the counter in decimal, exact. Each step divides by 10:
+// (r·2^62 + lo)/10 = r·(2^62/10) + (r·4 + lo)/10, as 2^62 = 10·(2^62/10) + 4.
+func (w wide) decimal() string {
+	if w.isZero() {
+		return "0"
+	}
+	var digits []byte
+	for !w.isZero() {
+		r := w.hi % 10
+		w.hi /= 10
+		low := r*4 + w.lo // below 2^62 + 40
+		w.lo = r*(wideBase/10) + low/10
+		digits = append(digits, byte('0'+low%10))
+		if w.lo >= wideBase {
+			w.lo -= wideBase
+			w.hi++
+		}
+	}
+	for i, j := 0, len(digits)-1; i < j; i, j = i+1, j-1 {
+		digits[i], digits[j] = digits[j], digits[i]
+	}
+	return string(digits)
 }

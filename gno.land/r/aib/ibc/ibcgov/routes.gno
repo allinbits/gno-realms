@@ -7,8 +7,8 @@ import (
 
 	"gno.land/p/aib/encoding/ethaddr/v0"
 	"gno.land/p/aib/ibc/ics20/govop/v0"
-	"gno.land/p/aib/jsonmd/v0"
 	"gno.land/p/aib/ibc/ics20/v0"
+	"gno.land/p/aib/jsonmd/v0"
 	"gno.land/r/aib/ibc/apps/transfer"
 	"gno.land/r/aib/ibc/core"
 )

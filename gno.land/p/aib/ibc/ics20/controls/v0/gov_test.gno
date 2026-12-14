@@ -196,3 +196,60 @@ func TestGovCheck(t *testing.T) {
 		t.Fatalf("config changed: %+v", d.Config)
 	}
 }
+
+// A mirror's amount, a loss paid on Ethereum or a deficit accepted on such
+// losses, is in Ethereum's base units: it may pass int64, and its stamp has
+// shift 0 whatever the denom's (ADR pr6375 §5.5). Every other amount stays
+// within int64.
+func TestGovMirrorAmounts(t *testing.T) {
+	r, rt := newRoute(t)
+	rd := r.ReadOnly().(Reader)
+	m := mintCfg()
+	m.Decimals, m.Shift = 6, 12
+	if err := rt.SetDenom("ibc/WBTC", m, t0, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	read := func(op string, g govop.Params) (string, string) {
+		t.Helper()
+		p, err := FromGov(op, g)
+		if err != nil {
+			return "", err.Error()
+		}
+		unit, _, err := rd.GovCheck(op, p)
+		if err != nil {
+			return "", err.Error()
+		}
+		return unit, ""
+	}
+	const wei = "1180591620717411303424" // 2^70
+	mirror := govop.New(govop.Route, rt.Key, govop.Key, pk(3), govop.Denom, "ibc/WBTC", govop.Amount, wei, govop.Chain, ChainEthereum, govop.Incident, "m", govop.Cause, "collision")
+	if u, e := read(OpLoss, mirror); e != "" || u != "ibc/WBTC=0" {
+		t.Fatalf("a mirror of 2^70 wei: %q %q", u, e)
+	}
+	owned := mirror.With(govop.Chain, ChainGno)
+	if _, e := read(OpLoss, owned); !strings.Contains(e, "above 2^63 - 1") {
+		t.Fatalf("an owned loss past int64: %q", e)
+	}
+	if u, e := read(OpLoss, owned.With(govop.Amount, "5")); e != "" || u != "ibc/WBTC=12" {
+		t.Fatalf("an owned loss: %q %q", u, e)
+	}
+	if _, e := read(OpLoss, mirror.With(govop.Amount, strings.Repeat("9", 37))); e == "" {
+		t.Fatal("a mirror past the wide bound")
+	}
+	// The mirror booked: accepting its deficit is in base units too.
+	if err := rt.RecordMirrorLoss(pk(3), "ibc/WBTC", wei, "m", "collision"); err != nil {
+		t.Fatal(err)
+	}
+	accept := govop.New(govop.Route, rt.Key, govop.Denom, "ibc/WBTC", govop.Amount, wei, govop.Incident, "m")
+	if u, e := read(OpAccept, accept); e != "" || u != "ibc/WBTC=0" {
+		t.Fatalf("accepting the mirror: %q %q", u, e)
+	}
+	if _, e := read(OpAccept, accept.With(govop.Incident, "owned")); !strings.Contains(e, "above 2^63 - 1") {
+		t.Fatalf("an owned deficit past int64: %q", e)
+	}
+	// No other operation takes an amount past int64.
+	credit := govop.New(govop.Route, rt.Key, govop.Key, pk(4), govop.Denom, "ibc/WBTC", govop.To, string(alice), govop.Amount, wei)
+	if _, err := FromGov(OpCredit, credit); err == nil || !strings.Contains(err.Error(), "above 2^63 - 1") {
+		t.Fatalf("a credit past int64: %v", err)
+	}
+}

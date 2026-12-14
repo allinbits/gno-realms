@@ -5,6 +5,7 @@ import (
 	"chain"
 	"chain/banker"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -114,7 +115,14 @@ func totals(route string) string {
 	t, _ := controlsView().Totals(route, "ugnot")
 	return "owed " + strconv.FormatInt(t.Owed, 10) + " withheld " + strconv.FormatInt(t.Withheld, 10) +
 		" swept " + strconv.FormatInt(t.Swept, 10) + " lost " + strconv.FormatInt(t.Lost, 10) +
-		" unrecovered " + strconv.FormatInt(t.Unrecovered(), 10)
+		" unrecovered " + strconv.FormatInt(t.Unrecovered(), 10) + " | mirrored " + mirrored(route)
+}
+
+// mirrored is the denom's balance of losses mirrored from Ethereum, in its
+// base units, apart from the owned ones (ADR pr6375 §5.5).
+func mirrored(route string) string {
+	m, _ := controlsView().Mirrored(route, "ugnot")
+	return "lost " + m.Lost() + " accepted " + m.Accepted() + " unresolved " + m.Unresolved()
 }
 
 func recapitalize(cur realm, route string, id, amount int64) {
@@ -245,33 +253,46 @@ func main(cur realm) {
 	println("reduce against a mirror:", decided(reduce))
 	accept := govern(cur, ibcgov.NewAcceptDeficitRequest(cross(cur), route, "ugnot", "50", "inc-3"))
 	execute(cur, accept)
-	println("accept the mirror:", decided(accept), "| closed:", controlsView().LossClosed(route))
+	println("accept the mirror:", decided(accept), "| closed:", controlsView().LossClosed(route), "|", mirrored(route))
+
+	// A mirror past int64, exact in base units: recorded, then accepted.
+	const wei = "1180591620717411303424" // 2^70
+	big := govern(cur, ibcgov.NewRecordLossRequest(cross(cur), route, "ethereum-1/00000000000000000097", "ugnot", wei, "ethereum", "inc-4", "collision"))
+	execute(cur, big)
+	println("a mirror of 2^70:", decided(big), "| closed:", controlsView().LossClosed(route), "|", mirrored(route))
+	accept = govern(cur, ibcgov.NewAcceptDeficitRequest(cross(cur), route, "ugnot", wei, "inc-4"))
+	execute(cur, accept)
+	println("accepted:", decided(accept), "| closed:", controlsView().LossClosed(route), "|", mirrored(route))
+	println(strings.Contains(transfer.Render("routes/"+route+"/losses"), `"direction":"send","denom":"ugnot","shift":0,"amount":"`+wei+`"`))
 }
 
 // Output:
 // alice: open paid 2500 of 3000 | bob: done paid 2000 of 2000 | carol: open paid 2500 of 4000
 // void named: applied - void
-// alice: forged paid 2500 of 3000 | owed 1500 withheld 0 swept 10 lost 2500 unrecovered 2500
+// alice: forged paid 2500 of 3000 | owed 1500 withheld 0 swept 10 lost 2500 unrecovered 2500 | mirrored lost 0 accepted 0 unresolved 0
 // {"entries":[{"key":"ethereum-1/00000000000000000001","direction":"recv","denom":"ugnot","shift":0,"amount":2500,"chain":"gno","incident":"inc-1","cause":"forged payout"}],"next":""}
 // restore forged: ibcgov: controls: ethereum-1/00000000000000000001 is no withheld claim
 // payouts flagged: false | closed: true | claims paid: 0
 // void not named: pending - queued 7 days
-// carol: withheld paid 2500 of 4000 | owed 0 withheld 1500 swept 10 lost 2500 unrecovered 2500
+// carol: withheld paid 2500 of 4000 | owed 0 withheld 1500 swept 10 lost 2500 unrecovered 2500 | mirrored lost 0 accepted 0 unresolved 0
 // restore: pending - queued 7 days | early: ibcgov: decision 6 is due at 1238369495, not before
 // restore: applied - restore
-// carol: open paid 2500 of 4000 | owed 1500 withheld 0 swept 10 lost 2500 unrecovered 2500
+// carol: open paid 2500 of 4000 | owed 1500 withheld 0 swept 10 lost 2500 unrecovered 2500 | mirrored lost 0 accepted 0 unresolved 0
 // recap: 1 2000 false
 // wrong amount: send exactly 2000ugnot in a direct call
-// recap paid: true true | owed 1500 withheld 0 swept 10 lost 2500 unrecovered 500
+// recap paid: true true | owed 1500 withheld 0 swept 10 lost 2500 unrecovered 500 | mirrored lost 0 accepted 0 unresolved 0
 // {"denom":"ugnot","amount":15000,"clients":[{"client":"ethereum-1","amount":15000}]}
 // revoke: applied - revoke recap
 // stale payment: no unpaid recapitalization 2 on route ethereum-1
-// owed 1500 withheld 0 swept 10 lost 2500 unrecovered 500 | closed: false
-// owed 1500 withheld 0 swept 10 lost 2600 unrecovered 600
-// the voided receive's loss recorded again: spent - spent: controls: receive ethereum-1/00000000000000000001 is represented here: void it as forged or settle it (action 5) | owed 1500 withheld 0 swept 10 lost 2600 unrecovered 600
-// carol: open paid 2500 of 3900 | owed 1400 withheld 0 swept 10 lost 2600 unrecovered 500
+// owed 1500 withheld 0 swept 10 lost 2500 unrecovered 500 | mirrored lost 0 accepted 0 unresolved 0 | closed: false
+// owed 1500 withheld 0 swept 10 lost 2600 unrecovered 600 | mirrored lost 0 accepted 0 unresolved 0
+// the voided receive's loss recorded again: spent - spent: controls: receive ethereum-1/00000000000000000001 is represented here: void it as forged or settle it (action 5) | owed 1500 withheld 0 swept 10 lost 2600 unrecovered 600 | mirrored lost 0 accepted 0 unresolved 0
+// carol: open paid 2500 of 3900 | owed 1400 withheld 0 swept 10 lost 2600 unrecovered 500 | mirrored lost 0 accepted 0 unresolved 0
 // sweep paid: true true
 // credit: spent - spent: packet ethereum-1/00000000000000000042 was never received
-// withhold under a mirror: applied - void | withheld paid 2500 of 3900 | owed 0 withheld 1400 swept 0 lost 2650 unrecovered 550
+// withhold under a mirror: applied - void | withheld paid 2500 of 3900 | owed 0 withheld 1400 swept 0 lost 2600 unrecovered 500 | mirrored lost 50 accepted 0 unresolved 50
 // reduce against a mirror: spent - spent: controls: incident inc-3 mirrors losses paid on Ethereum, whose ledger remedies them: resolve the mirror by an accepted deficit only
-// accept the mirror: applied - accept | closed: false
+// accept the mirror: applied - accept | closed: false | lost 50 accepted 50 unresolved 0
+// a mirror of 2^70: applied - loss | closed: true | lost 1180591620717411303474 accepted 50 unresolved 1180591620717411303424
+// accepted: applied - accept | closed: false | lost 1180591620717411303474 accepted 1180591620717411303474 unresolved 0
+// true

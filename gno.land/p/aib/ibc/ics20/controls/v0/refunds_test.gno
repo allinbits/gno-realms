@@ -771,7 +771,9 @@ func TestOneLossPerPacket(t *testing.T) {
 		rt.PayRefunds(t0+Day, "ugnot", 5, false, big)
 		replaceReady(r, "ethereum-1", "ethereum-2", 0, 1000)
 		rec, _ := rt.Send(pk(1))
-		record := func() error { return rt.RecordLoss(pk(1), "ugnot", rec.Refunded, ChainEthereum, "inc", "collision") }
+		record := func() error {
+			return rt.RecordMirrorLoss(pk(1), "ugnot", strconv.FormatInt(rec.Refunded, 10), "inc", "collision")
+		}
 		settle := func() error {
 			_, err := settleProven(rt, "ethereum-1", []SettleItem{{Seq: 1, Action: SettleLoss, Amount: rec.Refunded}}, "inc", lockOf(big))
 			return err
@@ -803,7 +805,7 @@ func TestLossesByDirection(t *testing.T) {
 		r, rt := newRoute(t)
 		in := func() error { return rt.RecordLoss(pk(9), "ugnot", 100, ChainGno, "inc", "forged-delivery") }
 		out := func() error {
-			return rt.RecordLoss(pk(9), "ugnot", 200, ChainEthereum, "inc-mirror", "forged-delivery")
+			return rt.RecordMirrorLoss(pk(9), "ugnot", "200", "inc-mirror", "forged-delivery")
 		}
 		first, second := out, in
 		if gnoFirst {
@@ -816,18 +818,24 @@ func TestLossesByDirection(t *testing.T) {
 			t.Fatal(err)
 		}
 		js := (Reader{r: r}).LossesJSON("ethereum-1", "")
-		if strings.Count(js, `"key":`) != 2 || !strings.Contains(js, `"amount":100`) || !strings.Contains(js, `"amount":200`) {
+		// The mirror's amount is exact in Ethereum's base units, a decimal
+		// string, and kept apart from the owned loss (ADR pr6375 §5.5).
+		if strings.Count(js, `"key":`) != 2 || !strings.Contains(js, `"amount":100`) || !strings.Contains(js, `"shift":0,"amount":"200"`) {
 			t.Fatalf("ledger: %s", js)
 		}
-		if rt.Denom("ugnot").Totals.Lost != 300 || rt.Incident("ugnot", "inc").Lost != 100 || rt.Incident("ugnot", "inc-mirror").Lost != 200 || !rt.Incident("ugnot", "inc-mirror").Mirror {
-			t.Fatalf("totals: %+v", rt.Denom("ugnot").Totals)
+		mirror := rt.Incident("ugnot", "inc-mirror")
+		if rt.Denom("ugnot").Totals.Lost != 100 || rt.Incident("ugnot", "inc").Lost != 100 || !mirror.Mirror || mirror.Lost != 0 ||
+			mirror.Mirrored.Lost() != "200" || rt.Denom("ugnot").Mirror.Lost() != "200" {
+			t.Fatalf("totals: %+v, mirrored %s", rt.Denom("ugnot").Totals, rt.Denom("ugnot").Mirror.Lost())
 		}
 	}
 }
 
 // The loss ledger pages by an explicit cursor (Codex round 11 #3): with both
 // directions and more entries than a page, following next covers every
-// entry exactly once, and the entries sum to the totals.
+// entry exactly once, and the entries sum to the totals: the owned ones to
+// the denom's, in its unit, the mirrors to its mirrored balance, in base
+// units (ADR pr6375 §5.5).
 func TestLossPages(t *testing.T) {
 	r, rt := newRoute(t)
 	n := PageLines + 7
@@ -835,12 +843,12 @@ func TestLossPages(t *testing.T) {
 		if err := rt.RecordLoss(pk(uint64(i)), "ugnot", 1, ChainGno, "inc", "forged-delivery"); err != nil {
 			t.Fatal(err)
 		}
-		if err := rt.RecordLoss(pk(uint64(i)), "ugnot", 2, ChainEthereum, "inc-mirror", "collision"); err != nil {
+		if err := rt.RecordMirrorLoss(pk(uint64(i)), "ugnot", "2", "inc-mirror", "collision"); err != nil {
 			t.Fatal(err)
 		}
 	}
 	seen := map[string]bool{}
-	var sum int64
+	var sum, mirrored int64
 	from, pages := "", 0
 	for {
 		js := (Reader{r: r}).LossesJSON("ethereum-1", from)
@@ -856,8 +864,12 @@ func TestLossPages(t *testing.T) {
 			seen[d+k] = true
 			a := part[strings.Index(part, `"amount":`)+9:]
 			a = a[:strings.Index(a, ",")]
-			v, _ := strconv.ParseInt(a, 10, 64)
-			sum += v
+			v, _ := strconv.ParseInt(strings.Trim(a, `"`), 10, 64)
+			if strings.HasPrefix(a, `"`) {
+				mirrored += v
+			} else {
+				sum += v
+			}
 		}
 		next := js[strings.LastIndex(js, `"next":"`)+8:]
 		next = next[:strings.Index(next, `"`)]
@@ -867,8 +879,9 @@ func TestLossPages(t *testing.T) {
 		}
 		from = next
 	}
-	if len(seen) != 2*n || sum != rt.Denom("ugnot").Totals.Lost || sum != int64(3*n) || pages < 3 {
-		t.Fatalf("covered %d of %d, sum %d, pages %d", len(seen), 2*n, sum, pages)
+	if len(seen) != 2*n || sum != rt.Denom("ugnot").Totals.Lost || sum != int64(n) || pages < 3 ||
+		strconv.FormatInt(mirrored, 10) != rt.Denom("ugnot").Mirror.Lost() || mirrored != int64(2*n) {
+		t.Fatalf("covered %d of %d, sum %d, mirrored %d, pages %d", len(seen), 2*n, sum, mirrored, pages)
 	}
 }
 
@@ -1095,13 +1108,13 @@ func TestBoundedIndexes(t *testing.T) {
 		}
 	}
 	// A loss of the last denom closes exposure; accepting it reopens.
-	if err := rt.RecordLoss("ethereum-1/00000000000000000901", "u39", 10, ChainEthereum, "inc", "collision"); err != nil {
+	if err := rt.RecordMirrorLoss("ethereum-1/00000000000000000901", "u39", "10", "inc", "collision"); err != nil {
 		t.Fatal(err)
 	}
 	if !rt.ExposureClosed() || rt.unresolvedDenoms != 1 {
 		t.Fatalf("closed %v count %d", rt.ExposureClosed(), rt.unresolvedDenoms)
 	}
-	if err := rt.Accept("u39", 10, "inc"); err != nil || rt.ExposureClosed() || rt.unresolvedDenoms != 0 {
+	if err := rt.AcceptMirror("u39", "10", "inc"); err != nil || rt.ExposureClosed() || rt.unresolvedDenoms != 0 {
 		t.Fatalf("after accepting: %v closed %v count %d", err, rt.ExposureClosed(), rt.unresolvedDenoms)
 	}
 
@@ -1742,8 +1755,10 @@ func TestEscrowRefundParksThroughReopen(t *testing.T) {
 	if err != nil || len(ps) != 0 || r1.Settlement != SettlePay || r1.Payment != PayQueued || d.Totals.QueuedRefunds != 100 {
 		t.Fatalf("the refund was not parked: %v %+v %+v", err, ps, r1)
 	}
+	// One incident's deficit accepted: the claim's payout, in the denom's
+	// unit (the reopening counts incidents, never sums denoms).
 	accepted, done, err := rt.Reopen()
-	if err != nil || !done || accepted != c.Paid {
+	if err != nil || !done || accepted != 1 || rt.Denom("ugnot").Totals.Accepted != c.Paid {
 		t.Fatalf("reopen: %d %v %v", accepted, done, err)
 	}
 	if ps, _ := rt.PayRefunds(t0+2*Day, "ugnot", 1, false, 0); len(ps) != 0 {

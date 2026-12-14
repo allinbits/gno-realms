@@ -23,11 +23,35 @@ type Loss struct {
 	Key       string // packet key
 	Direction string // DirRecv or DirSend: which of the client's packet spaces Key is in
 	Denom     string
-	Amount    int64
-	Chain     string
-	Incident  string
-	Cause     string // "forged payout", or the reconciliation outcome's words
+	Amount    int64 // in the denom's unit; 0 for a mirror
+	// Base is a mirror's amount (Chain ChainEthereum): the exact base units
+	// Ethereum's transfer app released, a decimal, never rounded to the
+	// denom's unit (ADR pr6375 §5.5); "" for a loss gno.land owns.
+	Base     string
+	Chain    string
+	Incident string
+	Cause    string // "forged payout", or the reconciliation outcome's words
 }
+
+// Mirrored is a balance of losses mirrored from Ethereum (ADR pr6375 §5.5):
+// paid out by Ethereum's transfer app, which a compromised verifier does not
+// bind to the whole-unit rule, and recorded here exactly in Ethereum's base
+// units, not in the denom's unit, apart from the losses gno.land owns. A
+// mirror is resolved only by an accepted deficit, so it has no recovered
+// part: what is lost stays lost, and what is not accepted is unresolved.
+type Mirrored struct {
+	lost, accepted, unresolved wide
+}
+
+// Lost, Accepted and Unresolved are the balance's terms, exact decimals in
+// Ethereum's base units.
+func (m Mirrored) Lost() string       { return m.lost.decimal() }
+func (m Mirrored) Accepted() string   { return m.accepted.decimal() }
+func (m Mirrored) Unresolved() string { return m.unresolved.decimal() }
+
+// HasUnresolved reports whether any of the mirrored losses waits for an
+// accepted deficit.
+func (m Mirrored) HasUnresolved() bool { return !m.unresolved.isZero() }
 
 // Recap is a recapitalization a decision authorized: Amount of Denom to be
 // paid into the escrow through the transfer app's Recapitalize, credited to
@@ -77,13 +101,15 @@ type IncidentTotals struct {
 	OpenUnrecovered int64
 	OpenUnresolved  int64
 	// Mirror marks an incident whose losses were paid out on Ethereum
-	// (RecordLoss with chain "ethereum"): Ethereum's ledger is the
-	// authoritative one (the payout chain books a loss), and the record here
-	// is a mirror, resolved only by an accepted deficit, never reduced or
-	// recapitalized. An incident holds mirrors or authoritative losses, never
-	// both (Booked: it holds a loss, so its kind is fixed).
-	Mirror bool
-	Booked bool
+	// (RecordMirrorLoss): Ethereum's ledger is the authoritative one (the
+	// payout chain books a loss), and the record here is a mirror, resolved
+	// only by an accepted deficit, never reduced or recapitalized. Its
+	// balance is Mirrored, in Ethereum's base units; the int64 fields above
+	// stay 0. An incident holds mirrors or authoritative losses, never both
+	// (Booked: it holds a loss, so its kind is fixed).
+	Mirror   bool
+	Booked   bool
+	Mirrored Mirrored
 
 	w [2]wide // the exact OpenUnrecovered and OpenUnresolved
 }
@@ -281,7 +307,7 @@ func (rt *Route) accept(denom, incident string, amount int64) {
 	if amount > it.OpenUnresolved || amount > t.OpenUnresolved {
 		panic("controls: an acceptance beyond the unresolved losses")
 	}
-	defer rt.noteUnresolved(d, t.OpenUnresolved)
+	defer rt.noteUnresolved(d, d.hasUnresolved())
 	t.sub(wUnres, amount)
 	it.sub(iUnres, amount)
 	t.Accepted, it.Accepted = statAdd(t.Accepted, amount), statAdd(it.Accepted, amount)
@@ -294,7 +320,16 @@ func (rt *Route) acceptAll(denom, incident string) {
 	d := rt.Denom(denom)
 	t := &d.Totals
 	it := rt.incident(denom, incident)
-	defer rt.noteUnresolved(d, t.OpenUnresolved)
+	defer rt.noteUnresolved(d, d.hasUnresolved())
+	if it.Mirror {
+		// A mirror's balance, in base units, apart from the owned losses.
+		m := &it.Mirrored
+		d.Mirror.unresolved = wideMinus(d.Mirror.unresolved, m.unresolved)
+		d.Mirror.accepted = widePlus(d.Mirror.accepted, m.unresolved)
+		m.accepted = widePlus(m.accepted, m.unresolved)
+		m.unresolved = wide{}
+		return
+	}
 	stat := it.OpenUnresolved
 	t.w[wUnres] = wideMinus(t.w[wUnres], it.w[iUnres])
 	t.sync(wUnres)
@@ -314,7 +349,7 @@ func (rt *Route) recover(denom, incident string, amount int64) {
 	if amount > it.OpenUnrecovered || amount > t.OpenUnrecovered {
 		panic("controls: a recovery beyond the unrecovered losses")
 	}
-	defer rt.noteUnresolved(d, t.OpenUnresolved)
+	defer rt.noteUnresolved(d, d.hasUnresolved())
 	x := amount
 	if x > it.OpenUnresolved { // a saturated view is exact here: amount fits int64
 		x = it.OpenUnresolved
@@ -339,7 +374,7 @@ func (rt *Route) addLoss(d *Denom, l Loss) {
 	if !it.Booked {
 		it.Booked, it.Mirror = true, l.Chain == ChainEthereum
 	}
-	was := d.Totals.OpenUnresolved
+	was := d.hasUnresolved()
 	d.Totals.add(wUnrec, l.Amount)
 	it.add(iUnrec, l.Amount)
 	d.Totals.add(wUnres, l.Amount)
@@ -498,9 +533,11 @@ func (rt *Route) PaySweeps(keys []string, to address, lock int64) ([]Payment, er
 	return out, nil
 }
 
-// RecordLoss records a loss a reconciliation recognized (ADR pr6375 §7.12):
-// a refund paid for a delivered packet, a forged delivery, a collision. cause
-// says which, in words; one entry per packet and cause.
+// RecordLoss records a loss gno.land paid out that a reconciliation
+// recognized (ADR pr6375 §7.12): a forged delivery or a collision of a packet
+// gno.land received, in the denom's unit; cause says which, in words, one
+// entry per packet. A loss Ethereum paid out is mirrored in its base units
+// (RecordMirrorLoss).
 func (rt *Route) RecordLoss(key, denom string, amount int64, chain, incident, cause string) error {
 	if _, _, ok := ParsePacketKey(key); !ok {
 		return errors.New("controls: not a packet key: " + key)
@@ -512,9 +549,35 @@ func (rt *Route) RecordLoss(key, denom string, amount int64, chain, incident, ca
 	if amount <= 0 {
 		return errors.New("controls: a loss is positive")
 	}
-	if chain != ChainGno && chain != ChainEthereum {
+	if chain == ChainEthereum {
+		return errors.New("controls: a loss paid on Ethereum is mirrored in Ethereum's base units (RecordMirrorLoss)")
+	}
+	if chain != ChainGno {
 		return errors.New("controls: a loss happens on gno or ethereum")
 	}
+	if err := checkLossCause(incident, cause); err != nil {
+		return err
+	}
+	// A loss on gno.land is of a packet gno.land received. A receive
+	// represented here (a claim or a sweep entry) books its loss by its own
+	// operation: a void as forged, or a forged-receive settlement, which
+	// also settle the claim or entry.
+	if rt.claim(key) != nil || rt.sweep(key) != nil {
+		return errors.New("controls: receive " + key + " is represented here: void it as forged or settle it (action 5)")
+	}
+	if rt.LossBooked(DirRecv, key) {
+		return errors.New("controls: a loss of packet " + key + " is recorded already")
+	}
+	if err := rt.checkIncidentKind(denom, incident, false); err != nil {
+		return err
+	}
+	rt.addLoss(d, Loss{Key: key, Direction: DirRecv, Denom: denom, Amount: amount, Chain: chain, Incident: incident, Cause: cause})
+	return nil
+}
+
+// checkLossCause is why a recorded loss cannot name incident and cause, or
+// nil.
+func checkLossCause(incident, cause string) error {
 	if incident == "" || cause == "" || cause == "forged payout" {
 		return errors.New("controls: a loss names its incident and a reconciliation cause")
 	}
@@ -525,26 +588,69 @@ func (rt *Route) RecordLoss(key, denom string, amount int64, chain, incident, ca
 	if cause == CauseRefundForDelivered || cause == CauseForgedReceive {
 		return errors.New("controls: a " + cause + " loss is booked by settling its record")
 	}
-	// A loss on gno.land is of a packet gno.land received; one on Ethereum,
-	// of a sequence gno.land sent (a collision with an honest send, or a
-	// delivery of a sequence it never sent).
-	dir := DirSend
-	if chain == ChainGno {
-		dir = DirRecv
-		// A receive represented here (a claim or a sweep entry) books its
-		// loss by its own operation: a void as forged, or a forged-receive
-		// settlement, which also settle the claim or entry.
-		if rt.claim(key) != nil || rt.sweep(key) != nil {
-			return errors.New("controls: receive " + key + " is represented here: void it as forged or settle it (action 5)")
-		}
+	return nil
+}
+
+// RecordMirrorLoss records a loss Ethereum's transfer app paid out, which a
+// reconciliation recognized (ADR pr6375 §5.5, §7.12): of a sequence gno.land
+// sent (a collision with an honest send, or a delivery of a sequence it
+// never sent). base is what Ethereum released, in its base units, exactly: a
+// canonical decimal of at most MaxWireAmount, the bound of one packet, never
+// rounded to the denom's unit. It is booked in the denom's Mirrored balance
+// and under a mirror incident.
+func (rt *Route) RecordMirrorLoss(key, denom, base, incident, cause string) error {
+	if _, _, ok := ParsePacketKey(key); !ok {
+		return errors.New("controls: not a packet key: " + key)
 	}
-	if rt.LossBooked(dir, key) {
-		return errors.New("controls: a loss of packet " + key + " is recorded already")
+	d := rt.Denom(denom)
+	if d == nil {
+		return errors.New("controls: denom " + denom + " is not enabled on route " + rt.Key)
 	}
-	if err := rt.checkIncidentKind(denom, incident, chain == ChainEthereum); err != nil {
+	amount, err := wideOfDecimal(base)
+	if err != nil || amount.isZero() || wireAbove(base, MaxWireAmount) {
+		return errors.New("controls: a mirrored loss is a positive canonical decimal of at most " + MaxWireAmount + " base units, not " + base)
+	}
+	if err := checkLossCause(incident, cause); err != nil {
 		return err
 	}
-	rt.addLoss(d, Loss{Key: key, Direction: dir, Denom: denom, Amount: amount, Chain: chain, Incident: incident, Cause: cause})
+	if rt.LossBooked(DirSend, key) {
+		return errors.New("controls: a loss of packet " + key + " is recorded already")
+	}
+	if err := rt.checkIncidentKind(denom, incident, true); err != nil {
+		return err
+	}
+	it := rt.incident(denom, incident)
+	rt.losses.Set(lossID(DirSend, key), &Loss{Key: key, Direction: DirSend, Denom: denom, Base: base, Chain: ChainEthereum, Incident: incident, Cause: cause})
+	it.Booked, it.Mirror = true, true
+	was := d.hasUnresolved()
+	m := &it.Mirrored
+	m.lost, m.unresolved = widePlus(m.lost, amount), widePlus(m.unresolved, amount)
+	d.Mirror.lost, d.Mirror.unresolved = widePlus(d.Mirror.lost, amount), widePlus(d.Mirror.unresolved, amount)
+	rt.noteUnresolved(d, was)
+	rt.lossesBooked++
+	return nil
+}
+
+// AcceptMirror records an accepted deficit on a mirror incident (ADR pr6375
+// §5.5): base, in Ethereum's base units, exactly, at most what of the
+// incident's mirrored losses is unresolved.
+func (rt *Route) AcceptMirror(denom, base, incident string) error {
+	d := rt.Denom(denom)
+	if d == nil {
+		return errors.New("controls: denom " + denom + " is not enabled on route " + rt.Key)
+	}
+	it := rt.incident(denom, incident)
+	if !it.Mirror {
+		return errors.New("controls: incident " + incident + " mirrors no loss paid on Ethereum: accept its deficit in the denom's unit")
+	}
+	amount, err := wideOfDecimal(base)
+	if err != nil || amount.isZero() || wideLess(it.Mirrored.unresolved, amount) {
+		return errors.New("controls: " + base + " is not within incident " + incident + "'s unresolved mirrored losses, " + it.Mirrored.Unresolved() + " base units")
+	}
+	defer rt.noteUnresolved(d, d.hasUnresolved())
+	m := &it.Mirrored
+	m.unresolved, m.accepted = wideMinus(m.unresolved, amount), widePlus(m.accepted, amount)
+	d.Mirror.unresolved, d.Mirror.accepted = wideMinus(d.Mirror.unresolved, amount), widePlus(d.Mirror.accepted, amount)
 	return nil
 }
 
@@ -791,6 +897,9 @@ func (rt *Route) Accept(denom string, amount int64, incident string) error {
 	}
 	if incident == "" {
 		return errors.New("controls: an accepted deficit names its incident")
+	}
+	if rt.Incident(denom, incident).Mirror {
+		return errors.New("controls: incident " + incident + " mirrors losses paid on Ethereum: accept its deficit in base units (AcceptMirror)")
 	}
 	if amount <= 0 || amount > rt.unresolvedOf(denom, incident) {
 		return ufmt.Errorf("controls: %d is not within incident %s's unresolved losses", amount, incident)

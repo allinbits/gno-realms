@@ -416,7 +416,13 @@ func (l *routes) GovApply(_ int, rlm realm, op string, params []byte) string {
 			l.payOut(0, rlm, rt, x.Denom, x.To, x.Amount)
 		}
 	case controls.OpLoss:
-		err = rt.RecordLoss(p.Key, p.Denom, p.Amount, p.Chain, p.Incident, p.Cause)
+		// A loss Ethereum paid out is mirrored exactly in its base units,
+		// apart from the losses gno.land owns (ADR pr6375 §5.5).
+		if p.Chain == controls.ChainEthereum {
+			err = rt.RecordMirrorLoss(p.Key, p.Denom, p.AmountDec, p.Incident, p.Cause)
+		} else {
+			err = rt.RecordLoss(p.Key, p.Denom, p.Amount, p.Chain, p.Incident, p.Cause)
+		}
 	case controls.OpRecapitalize:
 		var id int64
 		id, err = rt.AuthorizeRecap(p.Denom, p.Amount, p.Incident)
@@ -426,7 +432,11 @@ func (l *routes) GovApply(_ int, rlm realm, op string, params []byte) string {
 	case controls.OpReduce:
 		err = rt.Reduce(p.Key, p.Amount, p.Incident)
 	case controls.OpAccept:
-		err = rt.Accept(p.Denom, p.Amount, p.Incident)
+		if rt.Incident(p.Denom, p.Incident).Mirror {
+			err = rt.AcceptMirror(p.Denom, p.AmountDec, p.Incident)
+		} else {
+			err = rt.Accept(p.Denom, p.Amount, p.Incident)
+		}
 	case controls.OpSettle:
 		// The settlement is planned first, changing nothing: which refunds
 		// it pays now and which it parks, the room left for
