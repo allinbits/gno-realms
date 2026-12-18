@@ -88,7 +88,10 @@ func (s *E2ETestSuite) signAndBroadcastGnoCall(keyName, pkgPath, funcName, sendC
 		"-pkgpath", pkgPath,
 		"-func", funcName,
 		"-gas-fee", "1000000ugnot",
-		"-gas-wanted", "90000000",
+		// A voucher Transfer back to its source needs about 90.4M gas at
+		// gno master b7190c0, just over the 90M the other helpers offer:
+		// calls get the MsgRun budget of upgrade_test.go.
+		"-gas-wanted", "200000000",
 		"-broadcast",
 		"-chainid", s.cfg.GnoChainID,
 		"-remote", "localhost:26657",
