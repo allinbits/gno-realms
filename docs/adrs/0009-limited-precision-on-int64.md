@@ -5,6 +5,7 @@
 - Implements: gno ADR
   [`pr6375_ibc_ethereum`](https://github.com/gnolang/gno/blob/master/gno.land/adr/pr6375_ibc_ethereum.md)
   §5.5 and row R20 of §4.3, amended by gnolang/gno#6632.
+- Supersedes: ADR 0005 on a chain without native `uint256`.
 - Supersedes in part: ADR 0004 (amounts of a minted denom are in its unit;
   `ibcgov` reads no controls type; mirrored losses have their own balances)
   and ADR 0002 (the proxy's amounts are decimal strings; vouchers are keyed
@@ -15,10 +16,11 @@
 
 gnoland-1 has `int64` amounts and grc20 v0 tokens, and its DEX takes `int64`
 at every token boundary; native `uint256` (gnolang/gno#6387, #6388) is for new
-chains only. The uint256 controls (#85, on `master`) cannot run there. An
-18-decimal token passes 2^63 − 1 at about 9.22 tokens, so the bridge keeps an
-Ethereum token to a governed number of decimals on gno.land while the wire and
-Ethereum keep all of them.
+chains only. The uint256 controls (#85, ADR 0005) cannot run there, so this
+change reverts them; ADR 0005 stays as their design. An 18-decimal token
+passes 2^63 − 1 at about 9.22 tokens, so the bridge keeps an Ethereum token
+to a governed number of decimals on gno.land while the wire and Ethereum
+keep all of them.
 
 The transfer proxy is frozen once deployed and `ibcgov` is permanent. Anything
 a later precision change would need from them must be in them from the start,
