@@ -33,7 +33,7 @@ func main(cur realm) {
 	println("----------- assert render total_escrow/ugnot before Transfer")
 	println(transfer.Render("total_escrow/ugnot"))
 
-	transfer.Transfer(cross(cur), clientID, "atone1user", "ugnot", 100, uint64(time.Now().Add(time.Hour).Unix()), "memo")
+	transfer.Transfer(cross(cur), clientID, "atone1user", "ugnot", "100", uint64(time.Now().Add(time.Hour).Unix()), "memo")
 
 	println("----------- assert render total_escrow/ugnot after Transfer")
 	println(transfer.Render("total_escrow/ugnot"))
@@ -41,9 +41,9 @@ func main(cur realm) {
 
 // Output:
 // ----------- assert render total_escrow/ugnot before Transfer
-// {"denom":"ugnot","amount":"0","clients":[]}
+// {"denom":"ugnot","amount":0,"clients":[]}
 // ----------- assert render total_escrow/ugnot after Transfer
-// {"denom":"ugnot","amount":"100","clients":[{"client":"07-tendermint-1","amount":"100"}]}
+// {"denom":"ugnot","amount":100,"clients":[{"client":"07-tendermint-1","amount":100}]}
 
 // Events:
 // [

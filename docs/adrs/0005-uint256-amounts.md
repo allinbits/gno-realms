@@ -1,6 +1,9 @@
 # ADR 0005: uint256 amounts on the Ethereum route
 
-- Status: Proposed
+- Status: Superseded by [ADR 0009](./0009-limited-precision-on-int64.md) on a
+  chain without native `uint256`, such as gnoland-1. Kept as the design of
+  the `uint256` line (#85, reverted by #105), which is never deployed
+  together with ADR 0009's.
 - Date: 2026-10-21
 - Implements: the gno.land side of gno ADR
   [`pr6375_ibc_ethereum`](https://github.com/clockworkgr/gno/blob/feat/secp256k1-validators-ibc/gno.land/adr/pr6375_ibc_ethereum.md)

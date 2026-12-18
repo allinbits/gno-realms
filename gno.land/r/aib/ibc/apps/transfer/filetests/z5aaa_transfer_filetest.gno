@@ -43,7 +43,7 @@ func main(cur realm) {
 	println("----------- balance before Transfer:", grc20test.BalanceOf(caller))
 
 	testing.SetRealm(testing.NewUserRealm(caller))
-	transfer.Transfer(cross(cur), clientID, "atone1user", denom, 100, uint64(time.Now().Add(time.Hour).Unix()), "")
+	transfer.Transfer(cross(cur), clientID, "atone1user", denom, "100", uint64(time.Now().Add(time.Hour).Unix()), "")
 
 	println("----------- balance after Transfer:", grc20test.BalanceOf(caller))
 }
@@ -92,7 +92,7 @@ func main(cur realm) {
 //         "value": "1000"
 //       }
 //     ],
-//     "pkg_path": "gno.land/p/nt/grc20/v1"
+//     "pkg_path": "gno.land/p/nt/grc20/v0"
 //   },
 //   {
 //     "type": "Approval",
@@ -114,7 +114,7 @@ func main(cur realm) {
 //         "value": "100"
 //       }
 //     ],
-//     "pkg_path": "gno.land/p/nt/grc20/v1"
+//     "pkg_path": "gno.land/p/nt/grc20/v0"
 //   },
 //   {
 //     "type": "send_packet",
@@ -162,7 +162,7 @@ func main(cur realm) {
 //         "value": "100"
 //       }
 //     ],
-//     "pkg_path": "gno.land/p/nt/grc20/v1"
+//     "pkg_path": "gno.land/p/nt/grc20/v0"
 //   },
 //   {
 //     "type": "ibc_transfer",

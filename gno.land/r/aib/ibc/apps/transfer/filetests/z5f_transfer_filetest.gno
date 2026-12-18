@@ -34,7 +34,7 @@ func main(cur realm) {
 	// main caller fails IsUserCall(), matching maketx run / wrapper realm.
 	// OriginSend is set to prove the guard fires before any amount check.
 	testing.SetOriginSend(chain.NewCoins(chain.NewCoin("ugnot", 100)))
-	transfer.Transfer(cross(cur), clientID, "atone1user", "ugnot", 100, uint64(time.Now().Add(time.Hour).Unix()), "")
+	transfer.Transfer(cross(cur), clientID, "atone1user", "ugnot", "100", uint64(time.Now().Add(time.Hour).Unix()), "")
 }
 
 // Error:

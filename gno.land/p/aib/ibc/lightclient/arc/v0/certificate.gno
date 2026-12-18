@@ -54,13 +54,13 @@ func (c Certificate) validateBasic() error {
 //	validator address (20 bytes) |
 //	round: Option<u32> union, 1 then u32 LE |
 //	value: NilOrVal union, 1 then the 32-byte block hash
-func precommitSignBytes(height uint64, round uint32, blockHash, address []byte) []byte {
+func precommitSignBytes(height uint64, round uint32, blockHash, addr []byte) []byte {
 	b := make([]byte, 0, 75)
 	b = append(b, 1)
 	b = binary.LittleEndian.AppendUint64(b, height)
 	b = binary.LittleEndian.AppendUint32(b, 37)
 	b = binary.LittleEndian.AppendUint32(b, 42)
-	b = append(b, address...)
+	b = append(b, addr...)
 	b = append(b, 1)
 	b = binary.LittleEndian.AppendUint32(b, round)
 	b = append(b, 1)

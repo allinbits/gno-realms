@@ -57,7 +57,9 @@ type Logic interface {
 	// in the store, builds the packet and sends it through the IBC core.
 	// sent is the send envelope of the transaction, read by the proxy (see
 	// transfer.gno for why the implementation must not read it itself).
-	Transfer(_ int, rlm realm, sent []chain.Coin, clientID, receiver, denom string, amount uint256, timeoutTimestamp uint64, memo string) (packet types.MsgSendPacket, sequence uint64)
+	// amount is a decimal string, as the user gave it: the implementation
+	// reads it into the type it counts in (ics20.ParseAmount64 for int64).
+	Transfer(_ int, rlm realm, sent []chain.Coin, clientID, receiver, denom, amount string, timeoutTimestamp uint64, memo string) (packet types.MsgSendPacket, sequence uint64)
 
 	// The app.IBCApp callbacks, in the non-crossing form.
 	OnSendPacket(_ int, rlm realm, sourceClient, destinationClient string, sequence uint64, payload types.Payload) error
@@ -94,10 +96,15 @@ type ControlsLogic interface {
 	// route: sent is the send envelope of a direct user call (a native
 	// denom), empty otherwise (a GRC20, taken from the caller's allowance).
 	Recapitalize(_ int, rlm realm, sent []chain.Coin, route string, id int64)
-	// GovApply applies a governance operation; it returns "" when applied
-	// and the reason otherwise, which spends the decision. Only ibcgov's
-	// calls reach it.
+	// GovApply applies a governance operation (params in the govop
+	// format); it returns "" when applied and the reason otherwise, which
+	// spends the decision. Only ibcgov's calls reach it.
 	GovApply(_ int, rlm realm, op string, params []byte) string
+	// GovCheck validates a governance operation without applying it: see
+	// the proxy's GovCheck. Read-only.
+	GovCheck(op string, params []byte) (unit string, queued bool, refusal string)
+	// Routes is the route topology (the proxy's Routes), read only.
+	Routes() RouteView
 }
 
 var (
@@ -322,7 +329,7 @@ func controlsContinuity(keepsControls bool) string {
 	if keepsControls {
 		return ""
 	}
-	if rd, ok := store.ExtView("controls").(interface{ HasRoutes() bool }); ok && rd.HasRoutes() {
+	if rv := Routes(); rv != nil && rv.HasRoutes() {
 		return "transfer: an implementation without the route controls cannot replace them once a route has them"
 	}
 	return ""

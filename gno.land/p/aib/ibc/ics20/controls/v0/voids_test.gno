@@ -7,9 +7,9 @@ import (
 	"testing"
 )
 
-func setupClaims(t *testing.T) (*Route, uint256) {
+func setupClaims(t *testing.T) (*Route, int64) {
 	_, rt := newRoute(t)
-	lock := uint256(100_000) // cap 10000, a recipient 2500 a day
+	lock := int64(100_000) // cap 10000, a recipient 2500 a day
 	mustCredit(t, rt, t0, 1, "ugnot", alice, 50_000, lock)
 	mustCredit(t, rt, t0, 2, "ugnot", bob, 3_000, lock)
 	mustCredit(t, rt, t0, 3, "ugnot", carol, 10, lock) // swept: below the fee
@@ -457,47 +457,6 @@ func boolInt(b bool) int {
 	return 0
 }
 
-func TestCodecRoundTrip(t *testing.T) {
-	cfg := gnot()
-	cfg.Decimals = MaxDecimals
-	p := Params{
-		Route: "ethereum-1", Denom: "ugnot", Key: pk(3), Client: "ethereum-2", Chain: ChainGno, Incident: "inc", Cause: "c",
-		To: alice, Keys: []string{pk(1), pk(2)}, Forged: true, Amount: 42, Config: cfg,
-		Items: []SettleItem{{Seq: 7, Action: SettlePay, Amount: 5}, {Seq: 9, Action: SettleDelivered}},
-	}
-	got, err := DecodeParams(p.Encode())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Route != p.Route || got.Denom != p.Denom || got.Key != p.Key || got.Client != p.Client || got.Chain != p.Chain ||
-		got.Incident != p.Incident || got.Cause != p.Cause || got.To != p.To || len(got.Keys) != 2 || got.Keys[1] != pk(2) ||
-		!got.Forged || got.Amount != 42 || got.Config != p.Config || len(got.Items) != 2 || got.Items[0] != p.Items[0] || got.Items[1] != p.Items[1] {
-		t.Fatalf("%+v", got)
-	}
-	if _, err := DecodeParams(append(p.Encode(), 0)); err == nil {
-		t.Fatalf("trailing byte")
-	}
-	bz := p.Encode()
-	if _, err := DecodeParams(bz[:len(bz)-1]); err == nil {
-		t.Fatalf("truncated")
-	}
-	many := Params{Keys: make([]string, MaxKeys+1)}
-	if _, err := DecodeParams(many.Encode()); err == nil {
-		t.Fatalf("too many keys")
-	}
-	manyItems := Params{Items: make([]SettleItem, MaxKeys+1)}
-	if _, err := DecodeParams(manyItems.Encode()); err == nil {
-		t.Fatalf("too many items")
-	}
-	tooFine := Params{Config: DenomConfig{Decimals: MaxDecimals + 1}}
-	if _, err := DecodeParams(tooFine.Encode()); err == nil {
-		t.Fatalf("too many decimals")
-	}
-	if _, err := DecodeParams(Params{}.Encode()); err != nil {
-		t.Fatalf("empty params: %v", err)
-	}
-}
-
 func TestReaderJSON(t *testing.T) {
 	r, rt := newRoute(t)
 	mustCredit(t, rt, t0, 1, "ugnot", alice, 1_000, 100_000)
@@ -507,7 +466,7 @@ func TestReaderJSON(t *testing.T) {
 		t.Fatalf("reader")
 	}
 	js := rd.RouteJSON("ethereum-1")
-	for _, want := range []string{`"route":"ethereum-1"`, `"denom":"ugnot"`, `"kind":"unescrow"`, `"owed":"1000"`, `"sent":"500"`, `"fee_collector":"` + string(collector) + `"`} {
+	for _, want := range []string{`"route":"ethereum-1"`, `"denom":"ugnot"`, `"kind":"unescrow"`, `"owed":1000`, `"sent":500`, `"fee_collector":"` + string(collector) + `"`} {
 		if !strings.Contains(js, want) {
 			t.Fatalf("route json lacks %s: %s", want, js)
 		}
@@ -689,8 +648,8 @@ func TestReplaceClosesUntilReopened(t *testing.T) {
 	rt.RecordLoss(pk(10), "ugnot", 50, ChainGno, "inc-2", "collision")
 	id, _ := rt.AuthorizeRecap("ugnot", 30, "inc")
 	rt.Recapitalize(id, "ugnot", 30, alice)
-	accepted, done, err := rt.Reopen()
-	if err != nil || !done || rt.IsClosed() || accepted != 120 {
+	accepted, done, err := rt.Reopen() // two incidents, inc and inc-2
+	if err != nil || !done || rt.IsClosed() || accepted != 2 {
 		t.Fatalf("%d %v", accepted, err)
 	}
 	d := rt.Denom("ugnot")
@@ -704,7 +663,7 @@ func TestReplaceClosesUntilReopened(t *testing.T) {
 // §7.12).
 func TestQueuedRefundsReserved(t *testing.T) {
 	_, rt := newRoute(t)
-	lock := uint256(10_000)
+	lock := int64(10_000)
 	rt.RecordSend(sendRec(1, "ugnot", KindUnescrow, 8_000))
 	rt.Settle(t0, 1, pk(1), OutcomeTimeout, true, lock) // held
 	if !mustCredit(t, rt, t0, 5, "ugnot", alice, 3_000, lock) {
@@ -714,7 +673,7 @@ func TestQueuedRefundsReserved(t *testing.T) {
 		t.Fatalf("swept a credit within the free lock")
 	}
 	// The claim pays only from what the refund leaves: 2000.
-	paid := uint256(0)
+	paid := int64(0)
 	for day := int64(1); day < 10; day++ {
 		ps, _ := rt.PayClaims(t0+day*Day, 0, t0, "ugnot", 20, lock-paid)
 		a, f := sumPay(ps)
@@ -725,38 +684,65 @@ func TestQueuedRefundsReserved(t *testing.T) {
 	}
 }
 
-// Losses past the int64 maximum on two denoms never wrap the route's
-// closure: it is decided denom by denom, and a loss past int64 in total is
-// booked exactly (design review r2 #1).
+// Losses near the int64 maximum on two denoms never wrap the route's
+// closure: it is decided denom by denom, sums saturate, and a loss past
+// int64 in total is booked exactly (design review r2 #1).
 func TestLossesNearMaximum(t *testing.T) {
 	_, rt := newRoute(t)
-	big := uint256(5_000_000_000_000_000_000)
+	big := int64(5_000_000_000_000_000_000)
 	if err := rt.RecordLoss(pk(1), "ugnot", big, ChainGno, "inc", "collision"); err != nil {
 		t.Fatal(err)
 	}
-	if err := rt.RecordLoss(pk(2), "ibc/WETH", big, ChainEthereum, "inc", "collision"); err != nil {
+	// A mirror is exact in Ethereum's base units, past int64 too, and kept
+	// apart from the owned losses (ADR pr6375 §5.5).
+	if err := rt.RecordMirrorLoss(pk(2), "ibc/WETH", strconv.FormatInt(big, 10), "inc", "collision"); err != nil {
 		t.Fatal(err)
 	}
-	if !rt.ExposureClosed() || rt.Unresolved() != 2*big || rt.Unrecovered() != 2*big {
-		t.Fatalf("closed %v unresolved %d", rt.IsClosed(), rt.Unresolved())
+	if err := rt.RecordMirrorLoss(pk(4), "ibc/WETH", MaxWireAmount, "inc", "collision"); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.RecordMirrorLoss(pk(5), "ibc/WETH", "79228162514264337593543950336", "inc", "collision"); err == nil {
+		t.Fatal("a mirror past one packet's bound")
+	}
+	weth := rt.Denom("ibc/WETH")
+	if !rt.ExposureClosed() || rt.Denom("ugnot").Totals.Unresolved() != big || weth.Totals.Unresolved() != 0 ||
+		weth.Mirror.Unresolved() != "79228162519264337593543950335" || rt.UnresolvedDenoms() != 2 {
+		t.Fatalf("closed %v unresolved %d, mirrored %s", rt.IsClosed(), rt.Denom("ugnot").Totals.Unresolved(), weth.Mirror.Unresolved())
 	}
 	if err := rt.RecordLoss(pk(3), "ugnot", big, ChainGno, "inc-2", "collision"); err != nil {
 		t.Fatalf("a loss past int64 in total refused: %v", err)
 	}
-	// One denom resolved: the other still closes the route.
+	if rt.Denom("ugnot").Totals.Unresolved() != maxInt64 {
+		t.Fatal("the owned balance's view saturates")
+	}
+	// One denom resolved: the other's mirror still closes the route.
 	if err := rt.Accept("ugnot", big, "inc"); err != nil {
 		t.Fatal(err)
 	}
 	if err := rt.Accept("ugnot", big, "inc-2"); err != nil {
 		t.Fatal(err)
 	}
-	if !rt.ExposureClosed() || rt.IsClosed() {
+	if !rt.ExposureClosed() || rt.IsClosed() || rt.UnresolvedDenoms() != 1 {
 		t.Fatalf("an unresolved denom left the route open, or a loss closed it like a replacement")
+	}
+	// The mirror is accepted in its base units, exactly; then the route opens.
+	if err := rt.AcceptMirror("ibc/WETH", "79228162519264337593543950336", "inc"); err == nil {
+		t.Fatal("accepted past the mirror's unresolved losses")
+	}
+	if err := rt.AcceptMirror("ibc/WETH", "79228162519264337593543950335", "inc"); err != nil {
+		t.Fatal(err)
+	}
+	if rt.ExposureClosed() || weth.Mirror.Unresolved() != "0" || weth.Mirror.Accepted() != "79228162519264337593543950335" || rt.UnresolvedDenoms() != 0 {
+		t.Fatalf("after accepting the mirror: closed %v, %s", rt.ExposureClosed(), weth.Mirror.Unresolved())
+	}
+	if m := rt.Incident("ibc/WETH", "inc").Mirrored; m.Lost() != "79228162519264337593543950335" || m.Accepted() != m.Lost() || m.Unresolved() != "0" {
+		t.Fatalf("the incident's mirrored balance: %s %s %s", m.Lost(), m.Accepted(), m.Unresolved())
 	}
 }
 
 // Batch losses never wrap: four or five paid claims of 2^62 voided together
-// are booked exactly, past int64 (Codex round 3 #1, design review r2 #1).
+// are booked exactly, the ledger's balances being wide (Codex round 3 #1,
+// design review r2 #1), and a reopening accepts all of them.
 func TestBatchLossesNeverWrap(t *testing.T) {
 	for _, n := range []int{4, 5} {
 		_, rt := newRoute(t)
@@ -770,7 +756,7 @@ func TestBatchLossesNeverWrap(t *testing.T) {
 			t.Fatalf("%d claims of 2^62: %v", n, err)
 		}
 		d := rt.Denom("ibc/WETH")
-		if d.Totals.OpenUnresolved != uint256(n)<<62 {
+		if d.Totals.OpenUnresolved != maxInt64 || d.Totals.w[wUnres].hi != int64(n) {
 			t.Fatalf("%d claims of 2^62: %+v", n, d.Totals)
 		}
 	}
@@ -791,8 +777,8 @@ func TestBatchLossesNeverWrap(t *testing.T) {
 	if _, err := settleProven(rt, "ethereum-1", items, "inc", lockOf(0)); err != nil {
 		t.Fatalf("a settlement's losses past int64: %v", err)
 	}
-	if got := rt.Denom("ibc/WETH").Totals.OpenUnrecovered; got != 4<<62 {
-		t.Fatalf("booked %d", got)
+	if w := rt.Denom("ibc/WETH").Totals.w[wUnrec]; w.hi != 4 || w.lo != 0 {
+		t.Fatalf("booked %+v", w)
 	}
 }
 
@@ -820,17 +806,18 @@ func TestReopenInBatches(t *testing.T) {
 	if err := rt.RecordLoss(pk(5000), "ugnot", 7, ChainGno, "inc-0", "collision"); err != nil {
 		t.Fatal(err)
 	}
-	n += 7
 	for !done {
-		var a uint256
+		var a int64
 		a, done, err = rt.ContinueReopen()
 		if err != nil {
 			t.Fatal(err)
 		}
 		total += a
 	}
-	if total != uint256(n) || rt.IsClosed() || rt.Denom("ugnot").Totals.Unresolved() != 0 {
-		t.Fatalf("accepted %d of %d", total, n)
+	// Every incident accepted once, inc-0 twice (its new loss, after the
+	// first batch); the deficits sum to every loss, in the denom's unit.
+	if total != int64(n+1) || rt.IsClosed() || rt.Denom("ugnot").Totals.Unresolved() != 0 || rt.Denom("ugnot").Totals.Accepted != int64(n+7) {
+		t.Fatalf("accepted %d incidents of %d, %d", total, n+1, rt.Denom("ugnot").Totals.Accepted)
 	}
 }
 
@@ -868,11 +855,11 @@ func TestForgedVoidOfPaidSweep(t *testing.T) {
 
 // The loss ledger admits a loss against its outstanding balances, not its
 // lifetime totals (Codex round 11 #1): a loss fully recovered frees its
-// capacity, and repeated losses crossing MaxInt64 in total are booked exactly,
-// the lifetime statistics with them.
+// capacity, so repeated losses crossing MaxInt64 in total are booked; the
+// lifetime statistics saturate.
 func TestLossCapacityFreedByRecovery(t *testing.T) {
 	_, rt := newRoute(t)
-	const big5 = uint256(5_000_000_000_000_000_000)
+	const big5 = int64(5_000_000_000_000_000_000)
 	for i := 0; i < 3; i++ {
 		incident := "inc-" + itoa(int64(i))
 		if err := rt.RecordLoss(pk(uint64(100+i)), "ugnot", big5, ChainGno, incident, "collision"); err != nil {
@@ -890,19 +877,16 @@ func TestLossCapacityFreedByRecovery(t *testing.T) {
 		}
 	}
 	d := rt.Denom("ugnot")
-	if d.Totals.Unrecovered() != big5 || d.Totals.Unresolved() != big5 || d.Totals.Lost != 3*big5 {
+	if d.Totals.Unrecovered() != big5 || d.Totals.Unresolved() != big5 || d.Totals.Lost != maxInt64 {
 		t.Fatalf("%+v", d.Totals)
 	}
-	// A loss past int64 in total is booked exactly.
+	// The outstanding balance itself is wide: a loss past int64 in total is
+	// booked exactly.
 	if err := rt.RecordLoss(pk(200), "ugnot", big5, ChainGno, "inc-9", "collision"); err != nil {
 		t.Fatalf("a loss past int64 in total refused: %v", err)
 	}
-	if d.Totals.Unrecovered() != 2*big5 {
+	if d.Totals.Unrecovered() != maxInt64 {
 		t.Fatalf("%+v", d.Totals)
-	}
-	// A loss the ledger's balances cannot hold is refused, the balances kept.
-	if err := rt.RecordLoss(pk(201), "ugnot", maxAmount, ChainGno, "inc-9", "collision"); err == nil || d.Totals.Unrecovered() != 2*big5 {
-		t.Fatalf("a loss past the maximum: %v %+v", err, d.Totals)
 	}
 }
 
@@ -935,7 +919,7 @@ func TestReplacementAbortsReopening(t *testing.T) {
 	}
 	total, done, err := rt.Reopen()
 	for err == nil && !done {
-		var a uint256
+		var a int64
 		a, done, err = rt.ContinueReopen()
 		total += a
 	}
@@ -983,7 +967,7 @@ func TestRecapitalizeAcceptedDeficit(t *testing.T) {
 // incident "inc".
 func remedyRoute(t *testing.T) *Route {
 	r, rt := newRoute(t)
-	lock := uint256(100_000)
+	lock := int64(100_000)
 	mustCredit(t, rt, t0, 1, "ugnot", alice, 50_000, lock)
 	mustCredit(t, rt, t0, 2, "ugnot", bob, 3_000, lock)
 	if _, err := rt.Credit(t0, 10, 0, pk(20), "ugnot", alice, 500, ByPacket, "bridge realm", big); err != nil {
@@ -1098,7 +1082,7 @@ func TestRemedyOrder(t *testing.T) {
 				if refused := after && p.accepts; (perr != nil) != refused {
 					t.Fatalf("%s: refused %v, want %v (%v)", name, perr != nil, refused, perr)
 				}
-				wantUnrec := uint256(100)
+				wantUnrec := int64(100)
 				if p.recovers {
 					wantUnrec = 40
 				}
@@ -1180,7 +1164,7 @@ func TestPayClaimsSweepsBridgeRealm(t *testing.T) {
 // (docs-vs-code review round 4 #3).
 func TestOpenRecapsBounded(t *testing.T) {
 	_, rt := newRoute(t)
-	lock := uint256(100_000)
+	lock := int64(100_000)
 	mustCredit(t, rt, t0, 1, "ugnot", alice, 50_000, lock)
 	if err := rt.RecordLoss(pk(10), "ugnot", 1_000, ChainGno, "inc", "collision"); err != nil {
 		t.Fatal(err)
@@ -1207,7 +1191,7 @@ func TestOpenRecapsBounded(t *testing.T) {
 	if err := rt.Reduce(pk(1), 700, "inc"); err != nil {
 		t.Fatal(err)
 	}
-	if got := rt.openRecaps("ugnot", "inc", 0); got != 300 {
+	if got := rt.openRecaps("ugnot", "inc", 0).sat(); got != 300 {
 		t.Fatalf("open after the reduction: %d", got)
 	}
 	r, _ := rt.Recap(ids[1])
@@ -1217,15 +1201,15 @@ func TestOpenRecapsBounded(t *testing.T) {
 	}
 }
 
-// The loss ledger never refuses a loss past int64 (design review r2 #1):
-// with q = MaxInt64/2, three cycles of a return burning q, delivered, then
-// refunded by a forged acknowledgement, leave three losses of q to book in
-// reconciliation, 3q past int64; each settles, the balances are exact, and
-// the reopening accepts all of them and opens the route.
+// The loss ledger never refuses a loss for its outstanding balances (design
+// review r2 #1): with q = MaxInt64/2, three cycles of a return burning q,
+// delivered, then refunded by a forged acknowledgement, leave three losses
+// of q to book in reconciliation, 3q past int64; each settles, and the
+// reopening accepts all of them and opens the route.
 func TestLossLedgerBeyondInt64(t *testing.T) {
 	const q = maxInt64 / 2
 	r, rt := newRoute(t)
-	cfg := DenomConfig{Kind: KindMint, CapFloor: maxAmount, SupplyCap: maxAmount, Fee: 10, FeeFloor: 1, RefundCap: maxAmount}
+	cfg := DenomConfig{Kind: KindMint, CapFloor: maxInt64, SupplyCap: maxInt64, Fee: 10, FeeFloor: 1, RefundCap: maxInt64}
 	if err := rt.SetDenom("ibc/BIG", cfg, t0, 0, q); err != nil {
 		t.Fatal(err)
 	}
@@ -1242,10 +1226,10 @@ func TestLossLedgerBeyondInt64(t *testing.T) {
 			t.Fatalf("loss %d: %v", i, err)
 		}
 	}
-	if d.Totals.OpenUnrecovered != 3*q || d.Totals.OpenUnresolved != 3*q {
+	if d.Totals.OpenUnrecovered != maxInt64 || d.Totals.OpenUnresolved != maxInt64 {
 		t.Fatalf("%+v", d.Totals)
 	}
-	if _, done, err := rt.Reopen(); err != nil || !done || rt.IsClosed() || d.Totals.OpenUnresolved != 0 || d.Totals.OpenUnrecovered != 3*q {
+	if _, done, err := rt.Reopen(); err != nil || !done || rt.IsClosed() || d.Totals.OpenUnresolved != 0 || d.Totals.OpenUnrecovered != maxInt64 {
 		t.Fatalf("reopen: %v %v %+v", done, err, d.Totals)
 	}
 }
@@ -1262,7 +1246,7 @@ func TestCreditByVoteAfterManyReplacements(t *testing.T) {
 	if err := rt.SetDenom("ugnot", gnot(), t0, 0, 0); err != nil {
 		t.Fatal(err)
 	}
-	const lock = uint256(100_000)
+	const lock = int64(100_000)
 	if !mustCredit(t, rt, t0, 4, "ugnot", carol, lock, 0) { // no free lock: swept
 		t.Fatalf("setup: not swept")
 	}
@@ -1383,7 +1367,7 @@ func TestForgedVoucherMintBookedHere(t *testing.T) {
 // refused, a recapitalization too, and the incident takes no loss paid here.
 func TestMirrorLossAcceptedOnly(t *testing.T) {
 	_, rt := newRoute(t)
-	if err := rt.RecordLoss(PacketKey("ethereum-1", 90), "ugnot", 500, ChainEthereum, "m", "collision"); err != nil {
+	if err := rt.RecordMirrorLoss(PacketKey("ethereum-1", 90), "ugnot", "500", "m", "collision"); err != nil {
 		t.Fatal(err)
 	}
 	if !rt.Incident("ugnot", "m").Mirror {
@@ -1418,48 +1402,16 @@ func TestMirrorLossAcceptedOnly(t *testing.T) {
 	if c8, _ := rt.Claim(pk(8)); c8.State != Withheld || rt.Incident("ugnot", "m") != before {
 		t.Fatalf("the withholding changed the mirror: %+v %+v", c8, rt.Incident("ugnot", "m"))
 	}
-	if err := rt.Accept("ugnot", 500, "m"); err != nil || rt.Incident("ugnot", "m").OpenUnresolved != 0 {
+	// A mirror's deficit is accepted in Ethereum's base units (AcceptMirror),
+	// never in the denom's unit (ADR pr6375 §5.5).
+	if err := rt.Accept("ugnot", 500, "m"); err == nil || !strings.Contains(err.Error(), "AcceptMirror") {
+		t.Fatalf("a mirror accepted in units: %v", err)
+	}
+	if err := rt.AcceptMirror("ugnot", "500", "w"); err == nil {
+		t.Fatalf("an owned incident accepted as a mirror")
+	}
+	if err := rt.AcceptMirror("ugnot", "500", "m"); err != nil || rt.Incident("ugnot", "m").Mirrored.HasUnresolved() || rt.Denom("ugnot").Mirror.Accepted() != "500" {
 		t.Fatalf("the mirror is not accepted: %v", err)
-	}
-}
-
-// A forged void's losses are checked against the ledger's balances before
-// anything changes (uint256 code review r1 #2): each is within a paid claim
-// or entry, but the balances hold every earlier loss too, of every incident
-// of the denom, and the batch is summed per denom.
-func TestForgedVoidLossesPreflighted(t *testing.T) {
-	_, rt := newRoute(t)
-	if err := rt.RecordLoss(pk(1), "ibc/WETH", maxAmount-5, ChainGno, "inc", "collision"); err != nil {
-		t.Fatal(err)
-	}
-	for i, paid := range []uint256{3, 3, 6} {
-		k := pk(uint64(100 + i))
-		rt.claims.Set(k, &Claim{Key: k, Denom: "ibc/WETH", To: alice, Amount: paid, Paid: paid, State: Done})
-	}
-	d := rt.Denom("ibc/WETH")
-	before, booked := d.Totals, rt.lossesBooked
-	// One payout past the room, two that fit alone but not together; the
-	// denom's room is shared by its incidents.
-	for _, keys := range [][]string{{pk(102)}, {pk(100), pk(101)}} {
-		for _, inc := range []string{"inc", "inc-2"} {
-			if err := rt.Void(keys, true, inc); err == nil {
-				t.Fatalf("voided %v under %s past the ledger's balances", keys, inc)
-			}
-		}
-	}
-	if d.Totals != before || rt.lossesBooked != booked {
-		t.Fatalf("a refused void changed state: %+v", d.Totals)
-	}
-	for _, k := range []string{pk(100), pk(101), pk(102)} {
-		if c, _ := rt.Claim(k); c.State != Done {
-			t.Fatalf("%s voided", k)
-		}
-	}
-	if err := rt.Void([]string{pk(100)}, true, "inc-2"); err != nil {
-		t.Fatal(err)
-	}
-	if d.Totals.OpenUnrecovered != maxAmount-2 || rt.Incident("ibc/WETH", "inc-2").OpenUnrecovered != 3 {
-		t.Fatalf("booked %+v", d.Totals)
 	}
 }
 
@@ -1488,5 +1440,95 @@ func TestRoutesPaged(t *testing.T) {
 	}
 	if second := rd.RoutesJSON(cursor); strings.Count(second, `"route":`) != 3 || !strings.HasSuffix(second, `"next":""}`) {
 		t.Fatalf("second page: %d routes", strings.Count(second, `"route":`))
+	}
+}
+
+// A reopening accepts mirrored losses as well as owned ones, each in its own
+// unit, through every batch, a mirror booked behind the cursor included; the
+// route opens only once neither kind is left (ADR pr6375 §5.5).
+func TestReopenAcceptsMirrors(t *testing.T) {
+	r, rt := newRoute(t)
+	replaceReady(r, "ethereum-1", "ethereum-2", 0, 1000)
+	n := ReopenBatch + 5
+	for i := 0; i < n; i++ {
+		if err := rt.RecordLoss(pk(uint64(1000+i)), "ugnot", 1, ChainGno, "inc-"+itoa(int64(1000+i)), "collision"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const wei = "1180591620717411303424" // 2^70
+	if err := rt.RecordMirrorLoss(pk(1), "ugnot", wei, "m-1", "collision"); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.RecordMirrorLoss(pk(2), "ibc/WETH", MaxWireAmount, "m-2", "collision"); err != nil {
+		t.Fatal(err)
+	}
+	accepted, done, err := rt.Reopen()
+	if err != nil || done || !rt.ExposureClosed() {
+		t.Fatalf("one batch: %d %v %v", accepted, done, err)
+	}
+	total := accepted
+	// A mirror booked between batches, on an incident behind the cursor.
+	if err := rt.RecordMirrorLoss(pk(3), "ugnot", "7", "a-late", "collision"); err != nil {
+		t.Fatal(err)
+	}
+	for !done {
+		var a int64
+		if a, done, err = rt.ContinueReopen(); err != nil {
+			t.Fatal(err)
+		}
+		total += a
+	}
+	ugnot, weth := rt.Denom("ugnot"), rt.Denom("ibc/WETH")
+	// Mirrors stay unrecovered after their acceptance: both denoms count,
+	// ugnot once for its two kinds of loss.
+	if rt.UnrecoveredDenoms() != 2 {
+		t.Fatalf("unrecovered denoms after the reopening: %d", rt.UnrecoveredDenoms())
+	}
+	if total != int64(n+3) || rt.IsClosed() || rt.ExposureClosed() || rt.UnresolvedDenoms() != 0 {
+		t.Fatalf("accepted %d incidents of %d, closed %v, exposure closed %v, unresolved denoms %d", total, n+3, rt.IsClosed(), rt.ExposureClosed(), rt.UnresolvedDenoms())
+	}
+	if ugnot.Totals.Accepted != int64(n) || ugnot.Totals.Unresolved() != 0 ||
+		ugnot.Mirror.Accepted() != "1180591620717411303431" || ugnot.Mirror.HasUnresolved() ||
+		weth.Mirror.Accepted() != MaxWireAmount || weth.Mirror.HasUnresolved() {
+		t.Fatalf("ugnot %+v mirrored %s/%s, weth mirrored %s", ugnot.Totals, ugnot.Mirror.Accepted(), ugnot.Mirror.Unresolved(), weth.Mirror.Accepted())
+	}
+	for inc, want := range map[string]string{"m-1": wei, "a-late": "7"} {
+		m := rt.Incident("ugnot", inc).Mirrored
+		if m.Lost() != want || m.Accepted() != want || m.Unresolved() != "0" {
+			t.Fatalf("incident %s: lost %s accepted %s unresolved %s", inc, m.Lost(), m.Accepted(), m.Unresolved())
+		}
+	}
+	if m := rt.Incident("ibc/WETH", "m-2").Mirrored; m.Lost() != MaxWireAmount || m.Accepted() != MaxWireAmount || m.Unresolved() != "0" {
+		t.Fatalf("incident m-2: %s %s %s", m.Lost(), m.Accepted(), m.Unresolved())
+	}
+}
+
+// A mirror partly accepted by decision, then reopened: the reopening accepts
+// the rest, and the incident's and the denom's balances add up exactly.
+func TestMirrorPartlyAcceptedThenReopened(t *testing.T) {
+	r, rt := newRoute(t)
+	if err := rt.RecordMirrorLoss(pk(1), "ugnot", "1180591620717411303424", "m", "collision"); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.AcceptMirror("ugnot", "1000000000000000000000", "m"); err != nil {
+		t.Fatal(err)
+	}
+	if rt.UnrecoveredDenoms() != 1 || rt.UnresolvedDenoms() != 1 {
+		t.Fatalf("a mirrored loss alone: unrecovered %d, unresolved %d", rt.UnrecoveredDenoms(), rt.UnresolvedDenoms())
+	}
+	m := rt.Incident("ugnot", "m").Mirrored
+	if m.Lost() != "1180591620717411303424" || m.Accepted() != "1000000000000000000000" || m.Unresolved() != "180591620717411303424" {
+		t.Fatalf("after the decision: %s %s %s", m.Lost(), m.Accepted(), m.Unresolved())
+	}
+	replaceReady(r, "ethereum-1", "ethereum-2", 0, 1000)
+	if n, done, err := rt.Reopen(); err != nil || !done || n != 1 {
+		t.Fatalf("reopen: %d %v %v", n, done, err)
+	}
+	m, d := rt.Incident("ugnot", "m").Mirrored, rt.Denom("ugnot").Mirror
+	if m.Accepted() != "1180591620717411303424" || m.Unresolved() != "0" || d.Accepted() != m.Accepted() || d.Lost() != m.Lost() || d.HasUnresolved() || rt.ExposureClosed() {
+		t.Fatalf("after the reopening: incident %s/%s, denom %s/%s", m.Accepted(), m.Unresolved(), d.Accepted(), d.Unresolved())
+	}
+	if rt.UnrecoveredDenoms() != 1 || rt.UnresolvedDenoms() != 0 {
+		t.Fatalf("after the reopening: unrecovered %d, unresolved %d", rt.UnrecoveredDenoms(), rt.UnresolvedDenoms())
 	}
 }

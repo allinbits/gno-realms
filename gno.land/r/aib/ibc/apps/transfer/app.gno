@@ -39,11 +39,11 @@ var _ app.IBCApp = &App{}
 // whose realm would become a realm of the bridge (ADR 0004). A read only.
 func (a *App) IsFeeCollector(addr address) bool { return isFeeCollector(addr) }
 
-// isFeeCollector reads the route controls' index of fee collectors, if the
-// controls exist.
+// isFeeCollector asks the installed implementation's route controls (Routes),
+// if it keeps them, whatever its state layout.
 func isFeeCollector(addr address) bool {
-	fc, ok := store.ExtView("controls").(interface{ IsFeeCollector(address) bool })
-	return ok && fc.IsFeeCollector(addr)
+	rv := Routes()
+	return rv != nil && rv.IsFeeCollector(addr)
 }
 
 // corePkgPath is the only realm allowed to invoke the IBCApp callbacks below.

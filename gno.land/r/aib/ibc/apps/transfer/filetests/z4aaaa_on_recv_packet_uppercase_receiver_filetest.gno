@@ -134,7 +134,7 @@ func main(cur realm) {
 	// a balance the recipient's own address could not spend.
 	other := testutils.TestAddress("other")
 	testing.SetRealm(testing.NewUserRealm(receiver))
-	transfer.VoucherSend(cross(cur), voucherDenom, address(strings.ToUpper(other.String())), 40)
+	transfer.VoucherSend(cross(cur), voucherDenom, address(strings.ToUpper(other.String())), "40")
 	testing.SetRealm(testing.NewCodeRealm("gno.land/r/aib/main"))
 	println("other's vouchers:", transfer.VoucherBalanceOf(voucherDenom, other),
 		"| under the uppercase spelling (40 in the base):", transfer.VoucherBalanceOf(voucherDenom, address(strings.ToUpper(other.String()))))
@@ -231,7 +231,7 @@ func main(cur realm) {
 //         "value": "0"
 //       }
 //     ],
-//     "pkg_path": "gno.land/p/nt/grc20/v1"
+//     "pkg_path": "gno.land/p/nt/grc20/v0"
 //   },
 //   {
 //     "type": "register",
@@ -253,7 +253,7 @@ func main(cur realm) {
 //         "value": "IBC-1"
 //       }
 //     ],
-//     "pkg_path": "gno.land/r/nt/grc20reg/v1"
+//     "pkg_path": "gno.land/r/nt/grc20reg/v0"
 //   },
 //   {
 //     "type": "Transfer",
@@ -275,7 +275,7 @@ func main(cur realm) {
 //         "value": "100"
 //       }
 //     ],
-//     "pkg_path": "gno.land/p/nt/grc20/v1"
+//     "pkg_path": "gno.land/p/nt/grc20/v0"
 //   },
 //   {
 //     "type": "fungible_token_packet",
@@ -357,6 +357,6 @@ func main(cur realm) {
 //         "value": "40"
 //       }
 //     ],
-//     "pkg_path": "gno.land/p/nt/grc20/v1"
+//     "pkg_path": "gno.land/p/nt/grc20/v0"
 //   }
 // ]

@@ -144,7 +144,7 @@ func main(cur realm) {
 	println("receiver voucher balance after switch:", transfer.VoucherBalanceOf(voucherDenom, receiver))
 
 	testing.SetRealm(testing.NewUserRealm(receiver))
-	_, seq := transfer.Transfer(cross(cur), clientID, "atone1user", voucherDenom, 40, uint64(time.Now().Add(time.Hour).Unix()), "")
+	_, seq := transfer.Transfer(cross(cur), clientID, "atone1user", voucherDenom, "40", uint64(time.Now().Add(time.Hour).Unix()), "")
 	println("sent back through v99, sequence:", seq)
 	println("receiver voucher balance after send back:", transfer.VoucherBalanceOf(voucherDenom, receiver))
 
@@ -262,7 +262,7 @@ func main(cur realm) {
 //         "value": "0"
 //       }
 //     ],
-//     "pkg_path": "gno.land/p/nt/grc20/v1"
+//     "pkg_path": "gno.land/p/nt/grc20/v0"
 //   },
 //   {
 //     "type": "register",
@@ -284,7 +284,7 @@ func main(cur realm) {
 //         "value": "IBC-1"
 //       }
 //     ],
-//     "pkg_path": "gno.land/r/nt/grc20reg/v1"
+//     "pkg_path": "gno.land/r/nt/grc20reg/v0"
 //   },
 //   {
 //     "type": "Transfer",
@@ -306,7 +306,7 @@ func main(cur realm) {
 //         "value": "100"
 //       }
 //     ],
-//     "pkg_path": "gno.land/p/nt/grc20/v1"
+//     "pkg_path": "gno.land/p/nt/grc20/v0"
 //   },
 //   {
 //     "type": "fungible_token_packet",
@@ -432,7 +432,7 @@ func main(cur realm) {
 //         "value": "40"
 //       }
 //     ],
-//     "pkg_path": "gno.land/p/nt/grc20/v1"
+//     "pkg_path": "gno.land/p/nt/grc20/v0"
 //   },
 //   {
 //     "type": "ibc_transfer",

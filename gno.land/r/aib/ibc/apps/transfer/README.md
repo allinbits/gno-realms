@@ -22,7 +22,7 @@ func Transfer(
     clientID string,           // IBC client on this chain (e.g. "07-tendermint-1")
     receiver string,           // recipient address on destination chain
     denom string,              // token denomination (see table above)
-    amount uint256,            // amount to transfer, in base units
+    amount string,             // amount to transfer: a positive canonical decimal, in base units
     timeoutTimestamp uint64,   // unix seconds after which the packet times out
     memo string,               // arbitrary memo included in the IBC packet
 ) (packet types.MsgSendPacket, sequence uint64)
@@ -203,7 +203,7 @@ mapping: [ADR 0004](../../../../../../docs/adrs/0004-ethereum-route-controls.md)
 - **Receives** are refused with an error acknowledgement, before any state
   change, under a `credits` flag, on a closed route, for a denom not enabled,
   past a minted denom's supply cap (what is booked against it,
-  `Outstanding + Returning + ProvenOwed + Owed + Withheld + Swept`,
+  `Outstanding + Returning + Parked + ProvenOwed + Owed + Withheld + Swept`,
   plus the receive, ADR 0004's one equation; the
   cap governs admission only: lowering it below what is booked refuses new
   credits and keeps every booked obligation payable), or for a blocked
@@ -242,9 +242,10 @@ mapping: [ADR 0004](../../../../../../docs/adrs/0004-ethereum-route-controls.md)
   under a `refunds` hold or on a closed route), in installments: each takes
   what the meter (and, for `unescrow`, the escrow) allows of the head
   refund's remainder, at least `min(remainder, max(1, RefundCap/24))`, which
-  the meter must hold for any installment, a minted one included (nothing
-  else bounds a minted installment: the supply cap governs admission only,
-  ADR 0005), and the call stops at a head it cannot pay. The outcome, the
+  the meter must hold for any installment, a minted one included (a minted
+  installment the meter allows is then cut to the supply's headroom when
+  that is less, any positive amount: headroom clips the payment, never the
+  meter minimum), and the call stops at a head it cannot pay. The outcome, the
   local processing height and the payment state are attached to the send
   record. Queued refunds are reserved: no receive or claim payout takes
   their escrow.
@@ -255,15 +256,17 @@ mapping: [ADR 0004](../../../../../../docs/adrs/0004-ethereum-route-controls.md)
   A governed reconciliation's refunds are the other exception: a
   settlement pays them on the closed route (that is how the retired
   client's sends are settled), subject to its own checks and deferred under
-  a `refunds` hold. A minted refund is always paid at once (nothing bounds
-  the vouchers it mints again, ADR 0005). An escrowed genuine refund the
-  settlement cannot pay then (the free escrow is short, a forged receive
-  having drained it, say) is parked instead of refused: its record is
-  settled, the refund owed and queued, reserved by the queued refunds, so
-  no claim, sweep or receive takes the escrow it waits for, and
-  `ClaimRefunds` pays it after the reopening once the escrow is whole
-  again (a recapitalization); the route can reopen meanwhile, its losses
-  accepted as a deficit. The replacement client must authenticate the route's identity, the
+  a `refunds` hold. A genuine refund the settlement cannot pay then is
+  parked instead of refused: its record is settled, the refund owed and
+  queued. A minted one (the outstanding supply cannot hold it) is reserved
+  against the supply cap (apart from the returns in flight, so it never
+  refuses a return), and `ClaimRefunds` pays it after the reopening in
+  installments as the supply has room (a voucher return makes some). An
+  escrowed one (the free escrow is short, a forged receive having drained
+  it, say) is reserved by the queued refunds, so no claim, sweep or
+  receive takes the escrow it waits for, and `ClaimRefunds` pays it after
+  the reopening once the escrow is whole again (a recapitalization); the
+  route can reopen meanwhile, its losses accepted as a deficit. The replacement client must authenticate the route's identity, the
   Ethereum chain, router and commitments slot recorded at the enrolment
   (`ibcgov.RouteIdentity`). It reopens by a governed decision, refused
   while a send record of a retired client is still open (its commitment
@@ -325,20 +328,25 @@ gnokey query vm/qrender -data "gno.land/r/aib/ibc/apps/transfer:total_escrow/ugn
 ```
 
 ```json
-{ "denom": "ugnot", "amount": "100", "clients": [{ "client": "07-tendermint-1", "amount": "100" }] }
+{ "denom": "ugnot", "amount": 100, "clients": [{ "client": "07-tendermint-1", "amount": 100 }] }
 ```
 
-Amounts in these JSON renders are JSON strings of decimal digits, exact up
-to `2^256 - 1` (ADR 0005): a reader that parses JSON numbers as doubles
-would lose precision above 2^53, so none is written as a number. Counts
-(pages, decimals) stay JSON numbers.
+Amounts in these JSON renders are written as JSON numbers converted from
+float64: an integer above 2^53 (9007199254740992) can lose precision
+(9007199254740993 renders as 9007199254740992). Read exact values from Gno
+code: `VoucherBalanceOf(ibcDenom, addr)` for a balance (a decimal string), the voucher token's
+`TotalSupply()` (via grc20reg) for a supply, and the route controls' totals
+for an Ethereum route.
 
 ## Helper functions
 
 ### VoucherBalanceOf
 
-Query the balance of a voucher token for a given address. Returns 0 if the
-voucher does not exist.
+Query the balance of a voucher token for a given address, as a decimal
+string in the voucher's base units. Returns "0" if the voucher does not
+exist. Every voucher helper names the voucher by its key (`VoucherKeyOf`):
+its IBC denom for the first voucher of a denom, which is every voucher this
+code line creates.
 
 ```gno
 balance := transfer.VoucherBalanceOf("ibc/CAEF9C...", addr)
@@ -349,7 +357,7 @@ balance := transfer.VoucherBalanceOf("ibc/CAEF9C...", addr)
 Send an IBC voucher token to another Gno address:
 
 ```gno
-transfer.VoucherSend(cross(cur), "ibc/CAEF9C...", recipient, 100)
+transfer.VoucherSend(cross(cur), "ibc/CAEF9C...", recipient, "100")
 ```
 
 ```
@@ -365,7 +373,7 @@ gnokey maketx call -pkgpath gno.land/r/aib/ibc/apps/transfer -func VoucherSend \
 Set a spender allowance for an IBC voucher token:
 
 ```gno
-transfer.VoucherApprove(cross(cur), "ibc/CAEF9C...", spender, 100)
+transfer.VoucherApprove(cross(cur), "ibc/CAEF9C...", spender, "100") // "0" withdraws it
 ```
 
 ```
@@ -424,15 +432,16 @@ The token name is the base denomination (e.g. `uatom`) as a display field
 within grc20's bounds: a control character is shown as `?`, and a base
 denomination longer than 64 bytes is cut on a character boundary and ends
 in `...` (the full one stays in the denom record and the renders). The
-symbol is allocated when the voucher is created (e.g. `IBC-1`). An ICS20
-packet carries no decimal metadata, so balances are always the unscaled
-base-unit amounts the packets carried. A voucher's decimals only tell
-wallets how to show them: on an Ethereum route they are the denom's
-governed configuration (`ibcgov.NewSetDenomRequest`'s `decimals`, 0 to 18,
-ADR 0005 "Voucher decimals"), fixed when the first receive creates the
-voucher; a voucher of a client the route controls do not cover (a
-Tendermint chain) has zero. For the full denom and richer metadata (trace
-hops, total supply), query the render endpoint `voucher/ibc/{HASH}`.
+symbol is allocated when the voucher is created (e.g. `IBC-1`). A voucher of
+a plain ICS-20 client has zero decimals: the counterparty's decimal metadata
+is not carried over, and balances are the unscaled base-unit amounts the
+packets carried. A voucher of an Ethereum route's minted denom has the
+decimals its configuration gives (ADR 0009) and counts in units of 10^shift
+of the token's base units: with decimals 6 and shift 12, a deposit of 100
+tokens carries 100000000000000000000 on the wire and books 100000000
+vouchers. Read `decimals` and `shift` from the `voucher/ibc/{HASH}` render.
+For the full denom and richer metadata
+(trace hops, total supply), query the render endpoint `voucher/ibc/{HASH}`.
 
 Base denominations are the counterparty's and are accepted as received, like
 ibc-go does. gnoweb renders every page as markdown, JSON included, so the
@@ -586,12 +595,14 @@ transfer app then requires:
   `types.IsValidRouterClientID` (eureka's grammar: `client-N` or a custom
   id of up to 128 characters);
 - an amount that is a decimal integer of at most 2^256 - 1 and strictly
-  positive, read as a uint256 (digits only: no sign, space or separator).
-  A native coin's amount must also fit an int64 (at most
-  9,223,372,036,854,775,807), the chain's coin maximum; vouchers and GRC20
-  escrow (`gno.land/p/nt/grc20/v1`) count in uint256. On an Ethereum route
-  every amount is at most 2^96 - 1, the most Ethereum's transfer app takes:
-  a send above it is refused and a receive above it error-acked;
+  positive read as an int256 (one at or above 2^255, an ABI uint256 word
+  included, reads as negative and is refused). What is credited or sent
+  must fit int64 (at most 9,223,372,036,854,775,807): over a plain ICS-20
+  client the packet amount itself; on an Ethereum route, for a minted
+  denom, the amount in its units of 10^shift base units (ADR 0009): a
+  receive must be a whole number of units, at most 2^96 - 1 base units and
+  2^63 - 1 units, and a voucher return carries its amount followed by shift
+  zeros;
 - a sender that is not blank, and a receiver that is not blank except on an
   Ethereum route, which books an undecodable receiver, blank included, as an
   owed sweep entry;

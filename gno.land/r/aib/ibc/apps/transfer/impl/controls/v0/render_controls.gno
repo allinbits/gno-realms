@@ -89,5 +89,14 @@ func (l *routes) home(w *mux.ResponseWriter, r *mux.Request) {
 // reopening (ADR pr6375 §7.12).
 func (l *routes) renderer() *ics20impl.Renderer {
 	rdr := l.reader()
-	return ics20impl.NewRendererVia(l.store, func(firstHop string) string { return rdr.Client(firstHop) })
+	return ics20impl.NewRendererVia(l.store, func(firstHop string) string { return rdr.Client(firstHop) }).
+		WithShift(func(ibcDenom string) (int, bool) {
+			// A voucher of a route is keyed by the route key, its first hop.
+			d, ok := l.store.Denom(ibcDenom)
+			if !ok || len(d.Trace) == 0 {
+				return 0, false
+			}
+			c, ok := rdr.DenomConfig(d.Trace[0].ClientId, ibcDenom)
+			return c.Shift, ok
+		})
 }

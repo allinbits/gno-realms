@@ -3,7 +3,6 @@ package controls
 import (
 	"strconv"
 
-	"gno.land/p/aib/ibc/ics20/abi/v0"
 	"gno.land/p/aib/ibc/ics20/controls/v0"
 	"gno.land/p/aib/ibc/ics20/v0"
 	"gno.land/p/aib/ibc/types/v0"
@@ -31,16 +30,15 @@ func receivedDenom(rt *controls.Route, sourceClient string, payload types.Payloa
 	return denom, denom.IBCDenom(), controls.KindMint
 }
 
-// ensureVoucher records a minted denom's trace and creates its voucher, so a
-// claim of it can be minted: before a receive books a credit of the denom.
-// The first creates the voucher with the decimals governance configured; a
-// later configuration cannot change them (GovApply).
+// ensureVoucher records a minted denom's trace and creates its voucher with
+// the configured decimals, so a claim of it can be minted: before a receive
+// books a credit of the denom.
 func (l *routes) ensureVoucher(_ int, rlm realm, denom ics20.Denom, accDenom string, decimals int) {
 	if !l.store.HasDenom(accDenom) {
 		l.store.SetDenom(0, rlm, denom)
 	}
 	transfer.EmitDenom(0, rlm, denom.HashHex(), string(denom.MarshalJSON()))
-	l.store.GetOrCreateVoucher(0, rlm, denom.Base, accDenom, decimals)
+	l.store.GetOrCreateVoucher(0, rlm, denom, accDenom, decimals)
 }
 
 // OnRecvPacket, on a route, books the transfer as a claim keyed by the packet (or a sweep entry) in
@@ -57,6 +55,8 @@ func (l *routes) OnRecvPacket(_ int, rlm realm, sourceClient, destinationClient 
 		token  ics20.Token
 		ackErr error
 		swept  bool
+		units  string // the amount in the denom's units, once read
+		shift  string // the denom's shift, once known
 	)
 	refuse := func(err error) types.RecvPacketResult {
 		ackErr = err
@@ -65,10 +65,12 @@ func (l *routes) OnRecvPacket(_ int, rlm realm, sourceClient, destinationClient 
 			transfer.AttributeKeySender, data.Sender,
 			transfer.AttributeKeyReceiver, data.Receiver,
 			transfer.AttributeKeyDenom, token.Denom.Path(),
-			transfer.AttributeKeyAmount, token.Amount,
+			transfer.AttributeKeyAmount, units,
 			transfer.AttributeKeyMemo, data.Memo,
 			transfer.AttributeKeyAckSuccess, strconv.FormatBool(ack.Success()),
 			transfer.AttributeKeyAckError, ackErr.Error(),
+			transfer.AttributeKeyShift, shift,
+			transfer.AttributeKeyWireAmount, token.Amount,
 		)
 		return types.RecvPacketResult{Status: types.PacketStatus_Failure}
 	}
@@ -89,6 +91,15 @@ func (l *routes) OnRecvPacket(_ int, rlm realm, sourceClient, destinationClient 
 	if err := ics20impl.ValidateBaseDenomNoSlash(token); err != nil {
 		return refuse(err)
 	}
+	// The denom's unit, for every event from here on, a refusal's too.
+	denom, accDenom, kind := receivedDenom(rt, sourceClient, payload, token)
+	acc := rt.Denom(accDenom)
+	if acc != nil {
+		shift = strconv.Itoa(acc.Config.Shift)
+		if u, err := controls.ToUnits(token.Amount, acc.Config.Shift); err == nil {
+			units = strconv.FormatInt(u, 10)
+		}
+	}
 	if ibcgov.Flagged(rt.Key, ibcgov.FnCredits) {
 		return refuse(ufmt.Errorf("credits are paused on route %s", rt.Key))
 	}
@@ -102,24 +113,21 @@ func (l *routes) OnRecvPacket(_ int, rlm realm, sourceClient, destinationClient 
 	} else if transfer.IsBlocked(receiver) {
 		return refuse(ufmt.Errorf("receiver %s is blocked", data.Receiver))
 	}
-	amount, err := token.AmountUint256()
+	if acc == nil {
+		return refuse(rt.CheckCredit(accDenom, 1)) // not enabled
+	}
+	if acc.Config.Kind != kind {
+		return refuse(ufmt.Errorf("denom %s is accounted as %s on route %s", accDenom, acc.Config.Kind, rt.Key))
+	}
+	// The packet carries the token's base units; the denom is booked in its
+	// units of 10^Shift (0 for an unescrowed denom): an amount that is not a
+	// whole number of units, or more than 2^63 - 1 of them, or above the
+	// route's bound, is refused, so Ethereum refunds it whole (ADR pr6375
+	// §5.5).
+	amount, err := controls.ToUnits(token.Amount, acc.Config.Shift)
 	if err != nil {
 		return refuse(err)
 	}
-	// A genuine send from Ethereum never carries more than abi.MaxAmount
-	// (its transfer app refuses it, ADR pr6375 E6): a receive above it can
-	// only be a forgery, refused before any state change.
-	if amount > abi.MaxAmount {
-		return refuse(ufmt.Errorf("the amount %s is above Ethereum's maximum of 2^96 - 1", controls.Decimal(amount)))
-	}
-
-	denom, accDenom, kind := receivedDenom(rt, sourceClient, payload, token)
-	acc := rt.Denom(accDenom)
-	if acc != nil && acc.Config.Kind != kind {
-		return refuse(ufmt.Errorf("denom %s is accounted as %s on route %s", accDenom, acc.Config.Kind, rt.Key))
-	}
-	// CheckCredit refuses a denom not enabled on the route: acc is set from
-	// here.
 	if err := rt.CheckCredit(accDenom, amount); err != nil {
 		return refuse(err)
 	}
@@ -149,11 +157,13 @@ func (l *routes) OnRecvPacket(_ int, rlm realm, sourceClient, destinationClient 
 		transfer.AttributeKeySender, data.Sender,
 		transfer.AttributeKeyReceiver, data.Receiver,
 		transfer.AttributeKeyDenom, token.Denom.Path(),
-		transfer.AttributeKeyAmount, token.Amount,
+		transfer.AttributeKeyAmount, units,
 		transfer.AttributeKeyMemo, data.Memo,
 		transfer.AttributeKeyAckSuccess, strconv.FormatBool(ack.Success()),
+		transfer.AttributeKeyShift, shift,
+		transfer.AttributeKeyWireAmount, token.Amount,
 	)
 	transfer.EmitRoute(0, rlm, "credit", "route", rt.Key, "packet", key, "denom", accDenom,
-		"receiver", string(receiver), "amount", controls.Decimal(amount), "booked", booked)
+		"receiver", string(receiver), "amount", strconv.FormatInt(amount, 10), "booked", booked, transfer.AttributeKeyShift, shift)
 	return types.RecvPacketResult{Status: types.PacketStatus_Success, Acknowledgement: ack.MarshalJSON()}
 }

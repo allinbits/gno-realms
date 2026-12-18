@@ -67,7 +67,7 @@ func main(cur realm) {
 	grc20test.Mint(cross(cur), sender, 1000)
 	grc20test.Approve(cross(cur), sender, transferAppAddr, 100)
 	testing.SetRealm(testing.NewUserRealm(sender))
-	transfer.Transfer(cross(cur), clientAID, "atone1user", denomKey, 100,
+	transfer.Transfer(cross(cur), clientAID, "atone1user", denomKey, "100",
 		uint64(time.Now().Add(time.Hour).Unix()), "")
 
 	// --- Attacker client B. ---
@@ -168,12 +168,12 @@ func main(cur realm) {
 
 // Output:
 // ----------- escrow + GRC20 balances before attack
-// {"denom":"gno.land:r:aib:ibc:apps:testing:grc20test.TEST","amount":"100","clients":[{"client":"07-tendermint-1","amount":"100"}]}
+// {"denom":"gno.land:r:aib:ibc:apps:testing:grc20test.TEST","amount":100,"clients":[{"client":"07-tendermint-1","amount":100}]}
 // realm: 100
 // attacker: 0
 //
 // recv result (2 == SUCCESS at core level; app ack is error): 2
 // ----------- escrow + GRC20 balances after attack (all unchanged)
-// {"denom":"gno.land:r:aib:ibc:apps:testing:grc20test.TEST","amount":"100","clients":[{"client":"07-tendermint-1","amount":"100"}]}
+// {"denom":"gno.land:r:aib:ibc:apps:testing:grc20test.TEST","amount":100,"clients":[{"client":"07-tendermint-1","amount":100}]}
 // realm: 100
 // attacker: 0

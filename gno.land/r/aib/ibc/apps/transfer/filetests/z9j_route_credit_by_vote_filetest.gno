@@ -67,8 +67,8 @@ func setupRoute(cur realm) string {
 }
 
 // ethPacket is a transfer packet the Ethereum router sent to client.
-func ethPacket(client string, seq uint64, token, receiver string, amount uint256, timeout uint64) types.Packet {
-	data := ics20.NewFungibleTokenPacketData(token, strconv.FormatUint256(amount, 10), ethReceiver, receiver, "")
+func ethPacket(client string, seq uint64, token, receiver string, amount int64, timeout uint64) types.Packet {
+	data := ics20.NewFungibleTokenPacketData(token, strconv.FormatInt(amount, 10), ethReceiver, receiver, "")
 	bz, err := abi.Marshal(data)
 	if err != nil {
 		panic(err)
@@ -108,7 +108,7 @@ func main(cur realm) {
 	core.RegisterCounterparty(cross(cur), id, [][]byte{{}}, "client-0")
 	voucher := ics20.NewDenom(weth, ics20.NewHop("transfer", client)).IBCDenom()
 	execute(cur, govern(cur, ibcgov.NewEnrollRouteRequest(cross(cur), client, string(collector), bridge)))
-	execute(cur, govern(cur, ibcgov.NewSetDenomRequest(cross(cur), client, weth, "mint", 4_000, 10_000, 10, 1, 0, 0, 4_000, "", 0)))
+	execute(cur, govern(cur, ibcgov.NewSetDenomRequest(cross(cur), client, weth, "mint", "4000", "10000", "10", "1", "0", "0", "4000", "", 0, 0)))
 
 	relay(cur, router, p2)
 	e, _ := controlsView().Sweep(client, controls.PacketKey(client, 2))
@@ -116,13 +116,13 @@ func main(cur realm) {
 	relay(cur, router, p3)
 	println("receive refused, error ack:", string(core.PacketAcknowledgement(client, 3)) != string(core.PacketAcknowledgement(client, 2)))
 
-	booked := govern(cur, ibcgov.NewCreditRequest(cross(cur), client, controls.PacketKey(client, 2), voucher, string(bob), 50))
+	booked := govern(cur, ibcgov.NewCreditRequest(cross(cur), client, controls.PacketKey(client, 2), voucher, string(bob), "50"))
 	execute(cur, booked)
 	println("credit of the swept receive:", decided(booked))
-	again := govern(cur, ibcgov.NewCreditRequest(cross(cur), client, controls.PacketKey(client, 2), voucher, string(bob), 50))
+	again := govern(cur, ibcgov.NewCreditRequest(cross(cur), client, controls.PacketKey(client, 2), voucher, string(bob), "50"))
 	execute(cur, again)
 	println("credit again:", decided(again))
-	errAcked := govern(cur, ibcgov.NewCreditRequest(cross(cur), client, controls.PacketKey(client, 3), voucher, string(bob), 50))
+	errAcked := govern(cur, ibcgov.NewCreditRequest(cross(cur), client, controls.PacketKey(client, 3), voucher, string(bob), "50"))
 	execute(cur, errAcked)
 	println("credit of the error-acknowledged receive:", decided(errAcked))
 	c, _ := controlsView().Claim(client, controls.PacketKey(client, 2))

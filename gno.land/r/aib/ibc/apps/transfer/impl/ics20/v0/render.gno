@@ -1,6 +1,7 @@
 package ics20
 
 import (
+	"chain"
 	"strconv"
 	"strings"
 	"time"
@@ -12,7 +13,7 @@ import (
 	"gno.land/p/aib/ibc/lightclient/v0"
 	"gno.land/p/aib/jsonpage/v0"
 	"gno.land/p/moul/txlink/v0"
-	"gno.land/p/nt/grc20/v1"
+	"gno.land/p/nt/grc20/v0"
 	"gno.land/p/nt/mux/v0"
 	"gno.land/p/nt/ufmt/v0"
 	"gno.land/p/onbloc/json/v0"
@@ -42,6 +43,7 @@ func (l *logic) Render(path string) string {
 type Renderer struct {
 	store transfer.Store
 	via   func(firstHop string) string
+	shift func(ibcDenom string) (int, bool)
 }
 
 // NewRenderer returns a Renderer reading from s.
@@ -56,6 +58,14 @@ func NewRenderer(s transfer.Store) *Renderer {
 // a replacement). An empty answer keeps the first hop.
 func NewRendererVia(s transfer.Store, via func(firstHop string) string) *Renderer {
 	return &Renderer{store: s, via: via}
+}
+
+// WithShift makes a voucher's documents also give its shift, when shift
+// knows it (ADR pr6375 §5.5: the route controls pass a minted denom's
+// configured shift). It returns rd.
+func (rd *Renderer) WithShift(shift func(ibcDenom string) (int, bool)) *Renderer {
+	rd.shift = shift
+	return rd
 }
 
 // Register installs every route of this implementation on router. Routes
@@ -108,7 +118,12 @@ func (rd *Renderer) Home(w *mux.ResponseWriter, r *mux.Request) {
 			supply := ""
 			grc20link := ""
 			if token := rd.store.VoucherToken(ibcDenom); token != nil {
-				supply = "[" + strconv.FormatUint256(token.TotalSupply(), 10) + "](/r/aib/ibc/apps/transfer:voucher/" + ibcDenom + ")"
+				supply = ufmt.Sprintf("[%d](/r/aib/ibc/apps/transfer:voucher/%s)", token.TotalSupply(), ibcDenom)
+				if rd.shift != nil {
+					if k, ok := rd.shift(ibcDenom); ok {
+						supply += ufmt.Sprintf(" (shift %d)", k)
+					}
+				}
 				key := GRC20RegKey(ibcDenom)
 				// Shorten the hash suffix: "gno.land/r/.../transfer.CAEF9C..." → keep prefix + first 4 … last 4 of hash
 				dotIdx := strings.LastIndex(key, ".")
@@ -119,7 +134,7 @@ func (rd *Renderer) Home(w *mux.ResponseWriter, r *mux.Request) {
 						shortKey = key[:dotIdx+1] + hash[:4] + "…" + hash[len(hash)-4:]
 					}
 				}
-				const grc20regPath = "gno.land/r/nt/grc20reg/v1"
+				const grc20regPath = "gno.land/r/nt/grc20reg/v0"
 				grc20link = ufmt.Sprintf("[%s](%s:%s)", shortKey, StripDomain(grc20regPath), key)
 			}
 			// Actions: IBC "send back" (via the voucher's source client) plus
@@ -160,7 +175,7 @@ func (rd *Renderer) Home(w *mux.ResponseWriter, r *mux.Request) {
 		out.WriteString("| Denom | Amount |\n")
 		out.WriteString("|-------|--------|\n")
 		escrowTotals.IterateByOffset(0, homeListLimit, func(denom string, v any) bool {
-			out.WriteString("| " + escrowDenomCell(denom) + " | " + strconv.FormatUint256(v.(uint256), 10) + " |\n")
+			out.WriteString(ufmt.Sprintf("| %s | %d |\n", escrowDenomCell(denom), v.(chain.Coin).Amount))
 			return false
 		})
 		if escrowTotals.Size() > homeListLimit {
@@ -239,31 +254,27 @@ func (rd *Renderer) TotalEscrowForDenom(w *mux.ResponseWriter, r *mux.Request) {
 	// just the aggregate. The total is kept at the top level for quick checks;
 	// the client list is capped (see homeListLimit).
 	clients := []*json.Node{}
-	var total uint256
+	var total int64
 	if v := rd.store.EscrowTotals().Get(denom); v != nil {
-		total = v.(uint256)
+		total = v.(chain.Coin).Amount
 	}
 	rd.store.EscrowClients(denom).IterateByOffset(0, homeListLimit, func(clientID string, v any) bool {
 		clients = append(clients, json.ObjectNode("", map[string]*json.Node{
 			"client": json.StringNode("", clientID),
-			"amount": amountNode(v.(uint256)),
+			"amount": json.NumberNode("", float64(v.(chain.Coin).Amount)),
 		}))
 		return false
 	})
 	RenderNode(w, json.ObjectNode("", map[string]*json.Node{
 		"denom":   json.StringNode("", denom),
-		"amount":  amountNode(total),
+		"amount":  json.NumberNode("", float64(total)),
 		"clients": json.ArrayNode("", clients),
 	}))
 }
 
-// amountNode is an amount in JSON: a decimal string, since a 256-bit value
-// does not survive a reader that parses numbers as doubles.
-func amountNode(v uint256) *json.Node { return json.StringNode("", strconv.FormatUint256(v, 10)) }
-
 func (rd *Renderer) Vouchers(w *mux.ResponseWriter, r *mux.Request) {
 	RenderNode(w, jsonpage.Render(rd.store.Vouchers(), r, func(key string, v any) *json.Node {
-		return VoucherJSON(key, v.(*grc20.Token))
+		return rd.voucherJSON(key, v.(*grc20.Token))
 	}))
 }
 
@@ -274,19 +285,26 @@ func (rd *Renderer) Voucher(w *mux.ResponseWriter, r *mux.Request) {
 		RenderNode(w, NodeError("voucher token %s not found", ibcDenom))
 		return
 	}
-	RenderNode(w, VoucherJSON(ibcDenom, token))
+	RenderNode(w, rd.voucherJSON(ibcDenom, token))
 }
 
-// VoucherJSON is the voucher/ibc/{hash} document, also the items of vouchers.
-func VoucherJSON(ibcDenom string, token *grc20.Token) *json.Node {
-	return json.ObjectNode("", map[string]*json.Node{
+// voucherJSON is the voucher/ibc/{hash} document, also the items of
+// vouchers: with its shift when the renderer knows it.
+func (rd *Renderer) voucherJSON(ibcDenom string, token *grc20.Token) *json.Node {
+	fields := map[string]*json.Node{
 		"denom":        json.StringNode("", ibcDenom),
 		"grc20reg_key": json.StringNode("", GRC20RegKey(ibcDenom)),
 		"name":         json.StringNode("", token.GetName()),
 		"symbol":       json.StringNode("", token.GetSymbol()),
 		"decimals":     json.NumberNode("", float64(token.GetDecimals())),
-		"total_supply": amountNode(token.TotalSupply()),
-	})
+		"total_supply": json.NumberNode("", float64(token.TotalSupply())),
+	}
+	if rd.shift != nil {
+		if k, ok := rd.shift(ibcDenom); ok {
+			fields["shift"] = json.NumberNode("", float64(k))
+		}
+	}
+	return json.ObjectNode("", fields)
 }
 
 func (rd *Renderer) VoucherBalance(w *mux.ResponseWriter, r *mux.Request) {
@@ -298,11 +316,17 @@ func (rd *Renderer) VoucherBalance(w *mux.ResponseWriter, r *mux.Request) {
 		return
 	}
 	balance := token.BalanceOf(address(addr))
-	RenderNode(w, json.ObjectNode("", map[string]*json.Node{
+	fields := map[string]*json.Node{
 		"denom":   json.StringNode("", ibcDenom),
 		"address": json.StringNode("", addr),
-		"balance": amountNode(balance),
-	}))
+		"balance": json.NumberNode("", float64(balance)),
+	}
+	if rd.shift != nil {
+		if k, ok := rd.shift(ibcDenom); ok {
+			fields["shift"] = json.NumberNode("", float64(k))
+		}
+	}
+	RenderNode(w, json.ObjectNode("", fields))
 }
 
 // DenomsByClientOrder returns the first limit stored voucher denoms (in b+tree

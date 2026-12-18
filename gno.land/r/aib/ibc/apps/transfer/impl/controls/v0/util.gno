@@ -1,9 +1,13 @@
 package controls
 
 import (
+	"strconv"
+
+	"gno.land/p/aib/ibc/ics20/controls/v0"
 	"gno.land/p/aib/ibc/ics20/v0"
 	"gno.land/p/aib/ibc/types/v0"
 	"gno.land/p/nt/ufmt/v0"
+	"gno.land/r/aib/ibc/apps/transfer"
 	ics20impl "gno.land/r/aib/ibc/apps/transfer/impl/ics20/v0"
 )
 
@@ -43,4 +47,15 @@ func unmarshalRouterPayload(routerClient string, payload types.Payload) (ics20.F
 	}
 	token := ics20.Token{Denom: denom, Amount: data.Amount}
 	return data, token, nil
+}
+
+// unitAttrs are the shift and wire amount attributes of a packet-level event
+// whose amount is units of denom on rt (transfer.AttributeKeyShift).
+func unitAttrs(rt *controls.Route, denom string, units int64) []string {
+	k := rt.ShiftOf(denom)
+	w, err := controls.ToWire(units, k)
+	if err != nil {
+		w = ""
+	}
+	return []string{transfer.AttributeKeyShift, strconv.Itoa(k), transfer.AttributeKeyWireAmount, w}
 }

@@ -79,11 +79,11 @@ func setupRoute(cur realm) string {
 
 // send transfers amount of ugnot from sender to an Ethereum receiver, sending
 // coins with the call (the coins land at the transfer realm first).
-func send(cur realm, route string, amount uint256, coins int64, receiver string) uint64 {
+func send(cur realm, route string, amount, coins int64, receiver string) uint64 {
 	testing.IssueCoins(chain.PackageAddress(transfer.PkgPath), chain.NewCoins(chain.NewCoin("ugnot", coins)))
 	testing.SetRealm(testing.NewUserRealm(sender))
 	testing.SetOriginSend(chain.NewCoins(chain.NewCoin("ugnot", coins)))
-	_, seq := transfer.Transfer(cross(cur), route, receiver, "ugnot", amount, uint64(time.Now().Add(time.Hour).Unix()), "")
+	_, seq := transfer.Transfer(cross(cur), route, receiver, "ugnot", strconv.FormatInt(amount, 10), uint64(time.Now().Add(time.Hour).Unix()), "")
 	testing.SetOriginSend(nil)
 	testing.SetRealm(testing.NewCodeRealm("gno.land/r/aib/main"))
 	return seq
@@ -91,8 +91,8 @@ func send(cur realm, route string, amount uint256, coins int64, receiver string)
 
 // recv delivers a packet from Ethereum to the transfer app as the core does
 // after verifying its proof.
-func recv(cur realm, route string, seq uint64, denom, receiver string, amount uint256) types.RecvPacketResult {
-	data := ics20.NewFungibleTokenPacketData(denom, strconv.FormatUint256(amount, 10), "0x5f67a5398d91087d1b37a8a43436196a7830867f", receiver, "")
+func recv(cur realm, route string, seq uint64, denom, receiver string, amount int64) types.RecvPacketResult {
+	data := ics20.NewFungibleTokenPacketData(denom, strconv.FormatInt(amount, 10), "0x5f67a5398d91087d1b37a8a43436196a7830867f", receiver, "")
 	bz, err := abi.Marshal(data)
 	if err != nil {
 		panic(err)
@@ -110,8 +110,8 @@ func controlsView() controls.Reader { return transfer.ExtView("controls").(contr
 func ugnot(a address) int64 { return banker.NewReadonlyBanker().GetCoin(a, "ugnot") }
 
 // recvOn delivers a packet arriving on client dst from the router client src.
-func recvOn(cur realm, src, dst string, seq uint64, denom, receiver string, amount uint256) types.RecvPacketResult {
-	data := ics20.NewFungibleTokenPacketData(denom, strconv.FormatUint256(amount, 10), ethReceiver, receiver, "")
+func recvOn(cur realm, src, dst string, seq uint64, denom, receiver string, amount int64) types.RecvPacketResult {
+	data := ics20.NewFungibleTokenPacketData(denom, strconv.FormatInt(amount, 10), ethReceiver, receiver, "")
 	bz, _ := abi.Marshal(data)
 	payload := types.Payload{SourcePort: "transfer", DestinationPort: "transfer", Version: "ics20-1", Encoding: abi.Encoding, Value: bz}
 	testing.SetRealm(testing.NewCodeRealm("gno.land/r/aib/ibc/core"))
@@ -121,9 +121,9 @@ func recvOn(cur realm, src, dst string, seq uint64, denom, receiver string, amou
 	return res
 }
 
-func sendVoucher(cur realm, client, voucher string, amount uint256) uint64 {
+func sendVoucher(cur realm, client, voucher string, amount int64) uint64 {
 	testing.SetRealm(testing.NewUserRealm(bob))
-	_, seq := transfer.Transfer(cross(cur), client, ethReceiver, voucher, amount, uint64(time.Now().Add(time.Hour).Unix()), "")
+	_, seq := transfer.Transfer(cross(cur), client, ethReceiver, voucher, strconv.FormatInt(amount, 10), uint64(time.Now().Add(time.Hour).Unix()), "")
 	testing.SetRealm(testing.NewCodeRealm("gno.land/r/aib/main"))
 	return seq
 }
@@ -138,7 +138,7 @@ func wireDenom(route, client string, seq uint64) string {
 func meters(route, denom string) string {
 	epoch, at := ibcgov.PayoutsEpoch(route)
 	b, r := controlsView().Meters(route, denom, bob, time.Now().Unix(), epoch, at, 0)
-	return "bridge " + strconv.FormatUint256(b, 10) + ", bob " + strconv.FormatUint256(r, 10)
+	return "bridge " + strconv.FormatInt(b, 10) + ", bob " + strconv.FormatInt(r, 10)
 }
 
 // sendBack is the home page's "send back" action of the voucher (its link
@@ -160,7 +160,7 @@ func decided(id int64) string {
 
 func claimState(route string, seq uint64) string {
 	c, _ := controlsView().Claim(route, controls.PacketKey(route, seq))
-	return c.State + " paid " + strconv.FormatUint256(c.Paid, 10)
+	return c.State + " paid " + strconv.FormatInt(c.Paid, 10)
 }
 
 func setTime(t time.Time) {
@@ -171,7 +171,11 @@ func setTime(t time.Time) {
 
 // A settlement names a sequence once per direction (Codex round 13 #3):
 // outbound send 7 and inbound receive 7 settle together, in both builders;
-// the same sequence twice in one direction is refused.
+// the same sequence twice in one direction is refused. The gno builder's
+// syntax takes the first and last lists; the transfer implementation then
+// refuses them because this route holds no record of send 7, as it refuses
+// every item naming no record (GovCheck), while a sequence named twice is
+// refused by the syntax before any record is looked up.
 func main(cur realm) {
 	route := setupRoute(cur)
 	b := core.CreateClient(cross(cur), ethtesting.ClientState(), ethtesting.ConsensusState())
@@ -185,7 +189,7 @@ func main(cur realm) {
 }
 
 // Output:
-// 7:1:1000,7:5:2500: true true undefined
+// 7:1:1000,7:5:2500: false true ibcgov: controls: item 0: no send record for ethereum-1/00000000000000000007
 // 7:1:1000,7:2:0: false false ibcgov: not a settlement item, or a sequence named twice in its direction: 7:2:0
 // 7:5:1,7:5:2: false false ibcgov: not a settlement item, or a sequence named twice in its direction: 7:5:2
-// 7:4:5,8:5:1,8:3:0: true true undefined
+// 7:4:5,8:5:1,8:3:0: false true ibcgov: controls: item 0: no send record for ethereum-1/00000000000000000007

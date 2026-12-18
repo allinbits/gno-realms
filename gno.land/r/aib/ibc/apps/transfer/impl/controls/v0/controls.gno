@@ -3,12 +3,12 @@ package controls
 import (
 	"bytes"
 	"chain"
-	"math"
 	"strconv"
 	"strings"
 
 	"gno.land/p/aib/ibc/host/v0"
 	"gno.land/p/aib/ibc/ics20/controls/v0"
+	"gno.land/p/aib/ibc/ics20/govop/v0"
 	"gno.land/p/aib/ibc/ics20/v0"
 	"gno.land/p/aib/ibc/lightclient/ethereum/v0"
 	"gno.land/p/aib/ibc/types/v0"
@@ -34,7 +34,7 @@ func (l *routes) routeFor(_ int, rlm realm, clientOrRoute string) *controls.Rout
 
 // lockOf is the escrow a gno-native denom of the route holds (its lock), 0
 // for a minted denom.
-func (l *routes) lockOf(rt *controls.Route, denom string) uint256 {
+func (l *routes) lockOf(rt *controls.Route, denom string) int64 {
 	if acc := rt.Denom(denom); acc == nil || acc.Config.Kind == controls.KindMint {
 		return 0
 	}
@@ -65,7 +65,7 @@ func (l *routes) Claim(_ int, rlm realm, clientID, denom string, n int) int {
 		l.payOut(0, rlm, rt, denom, p.To, p.Amount)
 		l.payOut(0, rlm, rt, denom, rt.FeeCollector, p.Fee)
 		transfer.EmitRoute(0, rlm, "claim", "route", rt.Key, "packet", p.Key, "denom", denom, "to", string(p.To),
-			"amount", controls.Decimal(p.Amount), "fee", controls.Decimal(p.Fee))
+			"amount", strconv.FormatInt(p.Amount, 10), "fee", strconv.FormatInt(p.Fee, 10), transfer.AttributeKeyShift, strconv.Itoa(rt.ShiftOf(denom)))
 	}
 	return len(ps)
 }
@@ -83,7 +83,7 @@ func (l *routes) ClaimRefunds(_ int, rlm realm, clientID, denom string, n int) i
 	for _, p := range ps {
 		l.payOut(0, rlm, rt, denom, p.To, p.Amount)
 		transfer.EmitRoute(0, rlm, "refund", "route", rt.Key, "packet", p.Key, "denom", denom, "to", string(p.To),
-			"amount", controls.Decimal(p.Amount))
+			"amount", strconv.FormatInt(p.Amount, 10), transfer.AttributeKeyShift, strconv.Itoa(rt.ShiftOf(denom)))
 	}
 	return len(ps)
 }
@@ -170,11 +170,13 @@ func isZero(b []byte) bool {
 // pr6375 §5.4 kind 13); anyone may.
 func (l *routes) ContinueReopen(_ int, rlm realm, route string) bool {
 	rt := l.routeFor(0, rlm, route)
-	accepted, done, err := rt.ContinueReopen()
+	_, done, err := rt.ContinueReopen()
 	if err != nil {
 		panic(err)
 	}
-	transfer.EmitRoute(0, rlm, "reopen", "route", rt.Key, "accepted", controls.Decimal(accepted), "open", strconv.FormatBool(done))
+	// The deficits accepted are each denom's, in its units (its Totals): the
+	// event says how many denoms still wait, not a sum over them.
+	transfer.EmitRoute(0, rlm, "reopen", "route", rt.Key, "unresolved_denoms", strconv.Itoa(rt.UnresolvedDenoms()), "open", strconv.FormatBool(done))
 	return done
 }
 
@@ -201,26 +203,25 @@ func (l *routes) Recapitalize(_ int, rlm realm, sent []chain.Coin, route string,
 		panic(ufmt.Sprintf("no unpaid recapitalization %d on route %s", id, route))
 	}
 	payer := rlm.Previous().Address()
+	c := chain.NewCoin(r.Denom, r.Amount)
 	if transfer.IsGRC20Alias(r.Denom) {
 		if len(sent) > 0 {
 			panic("a GRC20 recapitalization takes no coins")
 		}
-		if err := l.store.EscrowGRC20(0, rlm, rt.Key, transfer.ResolveGRC20Alias(r.Denom), payer, r.Amount); err != nil {
+		if err := l.store.EscrowGRC20(0, rlm, rt.Key, transfer.ResolveGRC20Alias(r.Denom), payer, c); err != nil {
 			panic(err)
 		}
 	} else {
-		// A native coin is an int64: an authorization above the chain's
-		// coin maximum can match no coin sent.
-		if len(sent) != 1 || sent[0].Denom != r.Denom || transfer.CoinAmount(sent[0]) != r.Amount {
-			panic("send exactly " + controls.Decimal(r.Amount) + r.Denom + " in a direct call")
+		if len(sent) != 1 || sent[0].Denom != r.Denom || sent[0].Amount != r.Amount {
+			panic(ufmt.Sprintf("send exactly %d%s in a direct call", r.Amount, r.Denom))
 		}
-		l.store.AddEscrow(0, rlm, rt.Key, r.Denom, r.Amount)
+		l.store.AddEscrow(0, rlm, rt.Key, c)
 	}
 	if err := rt.Recapitalize(id, r.Denom, r.Amount, payer); err != nil {
 		panic(err)
 	}
 	transfer.EmitRoute(0, rlm, "recapitalize", "route", rt.Key, "id", strconv.FormatInt(id, 10), "denom", r.Denom,
-		"amount", controls.Decimal(r.Amount), "payer", string(payer))
+		"amount", strconv.FormatInt(r.Amount, 10), "payer", string(payer), transfer.AttributeKeyShift, strconv.Itoa(rt.ShiftOf(r.Denom)))
 }
 
 // successAckCommitment is the acknowledgement commitment of this app's
@@ -230,13 +231,22 @@ func successAckCommitment() []byte {
 	return types.CommitAcknowledgement(types.Acknowledgement{AppAcknowledgements: [][]byte{ack.MarshalJSON()}})
 }
 
-// GovApply applies a governance operation decided by ibcgov (the proxy
-// checked the caller). It re-checks the parameters against the live state and
-// returns why it refuses, which spends the decision; nothing changes then.
-func (l *routes) GovApply(_ int, rlm realm, op string, params []byte) string {
-	p, err := controls.DecodeParams(params)
+// govCheck reads a governance operation (govop format) and checks it
+// against the state as it stands, changing nothing: the checks of the
+// route's records (controls.Reader.GovCheck) and those of the proxy's denom
+// namespace. withUnit requires the unit stamp the parameters carry to be the
+// operation's (a decision recorded in one unit never applies in another);
+// otherwise only a stamp present is compared. It returns the parameters
+// read, the unit stamp, whether the operation must wait the 7-day delay,
+// and the refusal.
+func (l *routes) govCheck(op string, params []byte, withUnit bool) (controls.Params, string, bool, string) {
+	g, err := govop.Decode(params)
 	if err != nil {
-		return err.Error()
+		return controls.Params{}, "", false, err.Error()
+	}
+	p, err := controls.FromGov(op, g)
+	if err != nil {
+		return controls.Params{}, "", false, err.Error()
 	}
 	// A payee or fee collector is stored and paid in its canonical spelling:
 	// the GRC20 ledger keys balances by the string, so an uppercase one would
@@ -244,7 +254,7 @@ func (l *routes) GovApply(_ int, rlm realm, op string, params []byte) string {
 	if p.To != "" {
 		to, ok := transfer.CanonicalAddress(string(p.To))
 		if !ok {
-			return "not an address: " + string(p.To)
+			return p, "", false, "not an address: " + string(p.To)
 		}
 		p.To = to
 	}
@@ -253,8 +263,64 @@ func (l *routes) GovApply(_ int, rlm realm, op string, params []byte) string {
 	// transfer realm is a self-transfer the token refuses, which would stop
 	// every GRC20 send and every claim's first installment on the route.
 	if (op == controls.OpEnroll || op == controls.OpCollector) && isBridgeRealm(p.To) {
-		return "the fee collector " + string(p.To) + " is a realm of the bridge"
+		return p, "", false, "the fee collector " + string(p.To) + " is a realm of the bridge"
 	}
+	rd := l.reader()
+	if op != controls.OpEnroll && rd.Client(p.Route) == "" {
+		return p, "", false, "no route " + p.Route
+	}
+	if op == controls.OpDenom {
+		minted := strings.HasPrefix(p.Denom, "ibc/")
+		if minted != (p.Config.Kind == controls.KindMint) {
+			return p, "", false, "a minted denom is a voucher's ibc/ denom, an unescrowed one is not"
+		}
+		// A voucher of one route is never a denom of another (ADR 0007): no
+		// unescrowed denom in the voucher namespace, allocated or not, and a
+		// minted denom already allocated is this route's.
+		if !minted && transfer.IsVoucherKey(p.Denom) {
+			return p, "", false, p.Denom + " is in the voucher namespace: a voucher is a minted denom of its own route only"
+		}
+		if d, ok := l.store.Denom(p.Denom); minted && ok && !d.HasPrefix(transfer.PortID, p.Route) {
+			return p, "", false, p.Denom + " is a voucher of " + d.Path() + ", not of route " + p.Route
+		}
+	}
+	unit, queued, err := rd.GovCheck(op, p)
+	if err != nil {
+		return p, "", false, err.Error()
+	}
+	if _, stamped := g.Get(govop.Unit); (withUnit || stamped) && p.Unit != unit {
+		return p, "", false, "the decision's amounts are in " + quoteUnit(p.Unit) + ", the route counts them in " + quoteUnit(unit)
+	}
+	return p, unit, queued, ""
+}
+
+func quoteUnit(u string) string {
+	if u == "" {
+		return "no unit"
+	}
+	return "(" + u + ")"
+}
+
+// GovCheck validates a governance operation without applying it (the
+// proxy's GovCheck).
+func (l *routes) GovCheck(op string, params []byte) (unit string, queued bool, refusal string) {
+	_, unit, queued, refusal = l.govCheck(op, params, false)
+	return unit, queued, refusal
+}
+
+// Routes is the route topology the proxy hands the governance realm.
+func (l *routes) Routes() transfer.RouteView { return l.reader() }
+
+// GovApply applies a governance operation decided by ibcgov (the proxy
+// checked the caller). It re-checks the parameters against the live state,
+// the unit stamp they carry included, and returns why it refuses, which
+// spends the decision; nothing changes then.
+func (l *routes) GovApply(_ int, rlm realm, op string, params []byte) string {
+	p, _, _, refusal := l.govCheck(op, params, true)
+	if refusal != "" {
+		return refusal
+	}
+	var err error
 	reg := l.registry(0, rlm)
 	t := now()
 	if op == controls.OpEnroll {
@@ -289,30 +355,11 @@ func (l *routes) GovApply(_ int, rlm realm, op string, params []byte) string {
 	switch op {
 	case controls.OpDenom:
 		minted := strings.HasPrefix(p.Denom, "ibc/")
-		if minted != (p.Config.Kind == controls.KindMint) {
-			return "a minted denom is a voucher's ibc/ denom, an unescrowed one is not"
-		}
-		// A voucher of one route is never a denom of another (ADR 0007): no
-		// unescrowed denom in the voucher namespace, allocated or not, and a
-		// minted denom already allocated is this route's.
-		if !minted && transfer.IsVoucherKey(p.Denom) {
-			return p.Denom + " is in the voucher namespace: a voucher is a minted denom of its own route only"
-		}
-		if d, ok := l.store.Denom(p.Denom); minted && ok && !d.HasPrefix(transfer.PortID, rt.Key) {
-			return p.Denom + " is a voucher of " + d.Path() + ", not of route " + rt.Key
-		}
 		// A minted denom's vouchers already in circulation (minted by
 		// the plain app) count against its supply cap from the start.
-		var outstanding uint256
+		var outstanding int64
 		if tok := l.store.VoucherToken(p.Denom); minted && tok != nil {
 			outstanding = tok.TotalSupply()
-			// grc20 fixes a token's decimals at its creation, and the
-			// voucher is the token wallets hold: a configuration naming
-			// others is refused (ibcgov refuses it when built as well; a
-			// first receive during the delay creates the voucher).
-			if err := transfer.CheckVoucherDecimals(p.Denom, p.Config.Decimals); err != nil {
-				return err.Error()
-			}
 		}
 		// The meters refill at the old caps up to now first: a new cap
 		// never applies to the time before it.
@@ -369,13 +416,14 @@ func (l *routes) GovApply(_ int, rlm realm, op string, params []byte) string {
 			l.payOut(0, rlm, rt, x.Denom, x.To, x.Amount)
 		}
 	case controls.OpLoss:
-		err = rt.RecordLoss(p.Key, p.Denom, p.Amount, p.Chain, p.Incident, p.Cause)
-	case controls.OpRecapitalize:
-		// A recapitalization in coins is paid as one coin, an int64: an
-		// authorization above the chain's coin maximum could never be paid.
-		if !transfer.IsGRC20Alias(p.Denom) && p.Amount > math.MaxInt64 {
-			return "a recapitalization in coins is at most " + controls.Decimal(math.MaxInt64) + " " + p.Denom + ": no coin can pay more"
+		// A loss Ethereum paid out is mirrored exactly in its base units,
+		// apart from the losses gno.land owns (ADR pr6375 §5.5).
+		if p.Chain == controls.ChainEthereum {
+			err = rt.RecordMirrorLoss(p.Key, p.Denom, p.AmountDec, p.Incident, p.Cause)
+		} else {
+			err = rt.RecordLoss(p.Key, p.Denom, p.Amount, p.Chain, p.Incident, p.Cause)
 		}
+	case controls.OpRecapitalize:
 		var id int64
 		id, err = rt.AuthorizeRecap(p.Denom, p.Amount, p.Incident)
 		note = strconv.FormatInt(id, 10)
@@ -384,15 +432,20 @@ func (l *routes) GovApply(_ int, rlm realm, op string, params []byte) string {
 	case controls.OpReduce:
 		err = rt.Reduce(p.Key, p.Amount, p.Incident)
 	case controls.OpAccept:
-		err = rt.Accept(p.Denom, p.Amount, p.Incident)
+		if rt.Incident(p.Denom, p.Incident).Mirror {
+			err = rt.AcceptMirror(p.Denom, p.AmountDec, p.Incident)
+		} else {
+			err = rt.Accept(p.Denom, p.Amount, p.Incident)
+		}
 	case controls.OpSettle:
 		// The settlement is planned first, changing nothing: which refunds
-		// it pays now and which it parks. Only the payments it makes now
-		// are checked against their token or the banker; one that would
-		// fail refuses the decision, the records unsettled. Then the plan
-		// applies whole.
+		// it pays now and which it parks, the room left for
+		// minting bounded by the voucher token's supply too. Only the
+		// payments it makes now are checked against their token or the
+		// banker; one that would fail refuses the decision, the records
+		// unsettled. Then the plan applies whole.
 		var plan *controls.SettlePlan
-		plan, err = rt.PlanSettlement(p.Client, p.Items, p.Incident, func(denom string) uint256 { return l.lockOf(rt, denom) }, verifierTrusted)
+		plan, err = rt.PlanSettlement(p.Client, p.Items, p.Incident, func(denom string) int64 { return l.lockOf(rt, denom) }, l.mintRoom, verifierTrusted)
 		if err != nil {
 			break
 		}
@@ -410,10 +463,9 @@ func (l *routes) GovApply(_ int, rlm realm, op string, params []byte) string {
 			note = "parked " + strconv.Itoa(len(parked)) + " refunds"
 		}
 	case controls.OpReopen:
-		var accepted uint256
 		var done bool
-		accepted, done, err = rt.Reopen()
-		note = "accepted deficit " + controls.Decimal(accepted)
+		_, done, err = rt.Reopen()
+		note = "deficits accepted; " + strconv.Itoa(rt.UnresolvedDenoms()) + " denoms unresolved"
 		if !done {
 			note += "; continue with transfer.ContinueReopen"
 		}

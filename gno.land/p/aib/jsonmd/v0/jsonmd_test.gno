@@ -43,6 +43,9 @@ func TestMarkdownCellAndText(t *testing.T) {
 		{"$x$", "&#36;x&#36;", "&#36;x&#36;"},
 		{"uatom", "uatom", "uatom"},
 		{"a|b", `a\|b`, "a|b"},
+		// A backslash before $ stays a backslash (sanitize escapes it),
+		// and the $ a reference, whether sanitize escaped it or not.
+		{`a\$b`, `a\\&#36;b`, `a\\&#36;b`},
 	}
 	for _, c := range cases {
 		if got := Cell(c.in); got != c.cell {
@@ -52,7 +55,7 @@ func TestMarkdownCellAndText(t *testing.T) {
 			t.Errorf("Text(%q) = %q, want %q", c.in, got, c.text)
 		}
 	}
-	for _, s := range []string{"@alice $x$", "[x](y) @b"} {
+	for _, s := range []string{"@alice $x$", "[x](y) @b", `\$\\$x`} {
 		for _, out := range []string{Cell(s), Text(s)} {
 			for _, bad := range []string{"@", "$"} {
 				if strings.Contains(out, bad) {

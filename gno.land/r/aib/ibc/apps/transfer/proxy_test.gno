@@ -10,13 +10,14 @@ import (
 	"gno.land/p/aib/ibc/ics20/v0"
 	"gno.land/p/aib/ibc/types/v0"
 	"gno.land/p/nt/bptree/v0"
-	"gno.land/p/nt/grc20/v1"
+	"gno.land/p/nt/grc20/v0"
 	"gno.land/p/nt/uassert/v0"
 )
 
 const (
 	upgradeTestImplPath  = implPathPrefix + "vtest"
 	upgradeTestImplPath2 = implPathPrefix + "vtest2"
+	upgradeTestImplPath3 = implPathPrefix + "vtest3"
 )
 
 // upgradeTestLogic is a stand-in implementation declared in this package to
@@ -44,7 +45,7 @@ func (l *upgradeTestLogic) Render(path string) string {
 	return "rendered by " + l.version + ": " + path
 }
 
-func (l *upgradeTestLogic) Transfer(_ int, rlm realm, sent []chain.Coin, clientID, receiver, denom string, amount uint256, timeoutTimestamp uint64, memo string) (types.MsgSendPacket, uint64) {
+func (l *upgradeTestLogic) Transfer(_ int, rlm realm, sent []chain.Coin, clientID, receiver, denom, amount string, timeoutTimestamp uint64, memo string) (types.MsgSendPacket, uint64) {
 	panic("upgradeTestLogic.Transfer: not implemented")
 }
 
@@ -183,7 +184,7 @@ func TestReadOnlyViewsAndGates(cur realm, t *testing.T) {
 	uassert.PanicsContains(t, cur, "read-only tree", func() { view.Set("k", 1) })
 
 	// The voucher view hands out tokens, never the voucher entry with its ledger.
-	tok := store.GetOrCreateVoucher(0, cur, "uatom", d.IBCDenom(), 0)
+	tok := store.GetOrCreateVoucher(0, cur, d, d.IBCDenom(), 0)
 	uassert.Equal(t, tok.GetSymbol(), store.Vouchers().Get(d.IBCDenom()).(*grc20.Token).GetSymbol())
 	uassert.Equal(t, 1, store.Vouchers().Size())
 
@@ -192,37 +193,6 @@ func TestReadOnlyViewsAndGates(cur realm, t *testing.T) {
 	uassert.PanicsContains(t, cur, "access denied", func() { store.SetDenom(0, stale, d) })
 	uassert.PanicsContains(t, cur, "access denied", func() { store.MintVoucher(0, stale, d.IBCDenom(), cur.Address(), 1) })
 	uassert.PanicsContains(t, cur, "access denied", func() { EmitTransfer(0, stale, "", "", "", "", "") })
-}
-
-// A voucher takes its decimals when it is created and keeps them: a later
-// request with the same returns the same token, one with others panics
-// (review of #85), and the decimals of a voucher that does not exist yet are
-// nobody's.
-func TestVoucherDecimalsFixedAtCreation(cur realm, t *testing.T) {
-	resetUpgradeState()
-	defer resetUpgradeState()
-
-	weth := ics20.NewDenom("0x457df1a9866af7b6a78eeba9291fc3e58b4d864b", ics20.NewHop(PortID, "ethereum-1")).IBCDenom()
-	_, ok := VoucherDecimals(weth)
-	uassert.False(t, ok)
-
-	tok := store.GetOrCreateVoucher(0, cur, "0x457df1a9866af7b6a78eeba9291fc3e58b4d864b", weth, grc20.MaxDecimals)
-	uassert.Equal(t, grc20.MaxDecimals, tok.GetDecimals())
-	d, ok := VoucherDecimals(weth)
-	uassert.True(t, ok)
-	uassert.Equal(t, grc20.MaxDecimals, d)
-
-	again := store.GetOrCreateVoucher(0, cur, "0x457df1a9866af7b6a78eeba9291fc3e58b4d864b", weth, grc20.MaxDecimals)
-	uassert.Equal(t, tok.GetSymbol(), again.GetSymbol())
-	uassert.PanicsContains(t, cur, "exists with 18 decimals, which never change", func() {
-		store.GetOrCreateVoucher(0, cur, "0x457df1a9866af7b6a78eeba9291fc3e58b4d864b", weth, 6)
-	})
-	uassert.NoError(t, CheckVoucherDecimals(weth, grc20.MaxDecimals))
-	uassert.Equal(t, 1, store.Vouchers().Size())
-
-	// grc20's bound holds here too.
-	uatom := ics20.NewDenom("uatom", ics20.NewHop(PortID, "07-tendermint-1")).IBCDenom()
-	uassert.PanicsContains(t, cur, "invalid decimals", func() { store.GetOrCreateVoucher(0, cur, "uatom", uatom, grc20.MaxDecimals+1) })
 }
 
 func captureRealm(cur realm) realm { return cur }
@@ -257,8 +227,8 @@ func TestVoucherNameBounded(cur realm, t *testing.T) {
 	defer resetUpgradeState()
 
 	name := func(base string) string {
-		d := ics20.NewDenom(base, ics20.NewHop(PortID, "07-tendermint-1")).IBCDenom()
-		return store.GetOrCreateVoucher(0, cur, base, d, 0).GetName()
+		d := ics20.NewDenom(base, ics20.NewHop(PortID, "07-tendermint-1"))
+		return store.GetOrCreateVoucher(0, cur, d, d.IBCDenom(), 0).GetName()
 	}
 	fits := strings.Repeat("a", grc20.MaxNameLen)
 	uassert.Equal(t, fits, name(fits))
@@ -266,4 +236,199 @@ func TestVoucherNameBounded(cur realm, t *testing.T) {
 	// 60 bytes then three 2-byte runes: the cut never splits one.
 	uassert.Equal(t, strings.Repeat("c", 60)+"...", name(strings.Repeat("c", 60)+"ééé"))
 	uassert.Equal(t, "u?atom?", name("u\x01atom\x7f"))
+}
+
+// A voucher keeps the decimals it was created with (ADR pr6375 §5.5): asking
+// for it again with the same decimals returns it, with others panics and
+// leaves it unchanged.
+func TestVoucherDecimalsFixed(cur realm, t *testing.T) {
+	resetUpgradeState()
+	defer resetUpgradeState()
+
+	weth := ics20.NewDenom("0xweth", ics20.NewHop(PortID, "ethereum-1"))
+	d := weth.IBCDenom()
+	tok := store.GetOrCreateVoucher(0, cur, weth, d, 6)
+	uassert.Equal(t, 6, tok.GetDecimals())
+	uassert.Equal(t, tok.GetSymbol(), store.GetOrCreateVoucher(0, cur, weth, d, 6).GetSymbol())
+	uassert.PanicsContains(t, cur, "has 6 decimals, not 7", func() { store.GetOrCreateVoucher(0, cur, weth, d, 7) })
+	uassert.Equal(t, 6, store.VoucherToken(d).GetDecimals())
+	other := ics20.NewDenom("0xother", ics20.NewHop(PortID, "ethereum-1"))
+	uassert.PanicsContains(t, cur, "negative decimals", func() { store.GetOrCreateVoucher(0, cur, other, other.IBCDenom(), -1) })
+}
+
+// A denom can have a second voucher in another unit (ADR pr6375 §5.5): its
+// key is the IBC denom, "-" and a suffix; its decimals are its own, checked
+// per voucher, and every voucher entry point names it by its key.
+func TestSecondVoucherOfADenom(cur realm, t *testing.T) {
+	resetUpgradeState()
+	defer resetUpgradeState()
+
+	weth := ics20.NewDenom("0xweth", ics20.NewHop(PortID, "ethereum-1"))
+	d := weth.IBCDenom()
+	first := store.GetOrCreateVoucher(0, cur, weth, d, 6)
+	key := VoucherKeyOf(d, "18dp")
+	uassert.Equal(t, d+"-18dp", key)
+	second := store.GetOrCreateVoucher(0, cur, weth, key, 18)
+	uassert.Equal(t, 6, first.GetDecimals())
+	uassert.Equal(t, 18, second.GetDecimals())
+	uassert.NotEqual(t, first.GetSymbol(), second.GetSymbol())
+	uassert.Equal(t, d, VoucherDenom(d))
+	uassert.Equal(t, d, VoucherDenom(key))
+	uassert.Equal(t, "", VoucherDenom(d+"-none"))
+	uassert.PanicsContains(t, cur, "has 18 decimals, not 6", func() { store.GetOrCreateVoucher(0, cur, weth, key, 6) })
+
+	// Minting and balances go by the key: the two vouchers are two tokens.
+	holder := chain.PackageAddress("gno.land/r/test/holder")
+	uassert.NoError(t, store.MintVoucher(0, cur, key, holder, 5))
+	uassert.Equal(t, "5", VoucherBalanceOf(key, holder))
+	uassert.Equal(t, "0", VoucherBalanceOf(d, holder))
+
+	// A key names a voucher of its own denom only, in the slug's alphabet.
+	other := ics20.NewDenom("0xother", ics20.NewHop(PortID, "ethereum-1"))
+	uassert.PanicsContains(t, cur, "is not", func() { store.GetOrCreateVoucher(0, cur, other, key, 6) })
+	for _, bad := range []string{d + "-", d + "-UP", d + "-a.b", d + "-a/b", d + "-" + strings.Repeat("a", 17), "ibc/X", d + "x"} {
+		uassert.PanicsContains(t, cur, "is not", func() { store.GetOrCreateVoucher(0, cur, weth, bad, 6) })
+	}
+	uassert.Equal(t, d+"-"+strings.Repeat("a", 16), VoucherKeyOf(d, strings.Repeat("a", 16)))
+	uassert.Equal(t, "", VoucherKeyOf(d, "UP"))
+}
+
+// layoutTestLogic stands for a later controls implementation that keeps its
+// state under another layout: no "controls" extension at all.
+type layoutTestLogic struct {
+	*upgradeTestLogic
+}
+
+func newLayoutTestLogic(s Store) Logic {
+	return &layoutTestLogic{&upgradeTestLogic{store: s, version: "vtest"}}
+}
+
+func (l *layoutTestLogic) Claim(_ int, rlm realm, clientID, denom string, n int) int        { return 0 }
+func (l *layoutTestLogic) ClaimRefunds(_ int, rlm realm, clientID, denom string, n int) int { return 0 }
+func (l *layoutTestLogic) ProveOutcome(_ int, rlm realm, packet types.Packet, proofHeight types.Height, receiptProof, ackProof []byte) {
+}
+func (l *layoutTestLogic) ContinueReopen(_ int, rlm realm, route string) bool            { return true }
+func (l *layoutTestLogic) PrepareReplacement(_ int, rlm realm, route string, n int) bool { return true }
+func (l *layoutTestLogic) Recapitalize(_ int, rlm realm, sent []chain.Coin, route string, id int64) {
+}
+func (l *layoutTestLogic) GovApply(_ int, rlm realm, op string, params []byte) string { return "" }
+func (l *layoutTestLogic) GovCheck(op string, params []byte) (string, bool, string) {
+	return "", false, ""
+}
+func (l *layoutTestLogic) Routes() RouteView { return layoutRoutes{} }
+
+// layoutRoutes is one route, "route-1", now over "client-2", which replaced
+// "client-1".
+type layoutRoutes struct{}
+
+func (layoutRoutes) RouteOf(c string) string {
+	if c == "client-2" {
+		return "route-1"
+	}
+	return ""
+}
+
+func (layoutRoutes) RetiredRouteOf(c string) string {
+	if c == "client-1" {
+		return "route-1"
+	}
+	return ""
+}
+
+func (layoutRoutes) Client(route string) string {
+	if route == "route-1" {
+		return "client-2"
+	}
+	return ""
+}
+func (layoutRoutes) Replaced(route string) []string             { return []string{"client-1"} }
+func (layoutRoutes) HasRoutes() bool                            { return true }
+func (layoutRoutes) TokenShift(route, token string) (int, bool) { return 0, false }
+
+func (layoutRoutes) IsFeeCollector(a address) bool {
+	return a == chain.PackageAddress(upgradeTestImplPath3)
+}
+
+// The governance realm's route topology is the installed implementation's
+// answer, whatever its layout: the proxy does not read an extension of its
+// own (ADR pr6375 §5.5), and the continuity check reads the same answer.
+func TestRoutesAskTheImplementation(cur realm, t *testing.T) {
+	resetUpgradeState()
+	defer resetUpgradeState()
+
+	uassert.True(t, Routes() == nil, "no implementation, no routes")
+	registerAs(cur, upgradeTestImplPath, newUpgradeTestLogic)
+	uassert.True(t, Routes() == nil, "an implementation without the controls has no routes")
+
+	registerAs(cur, upgradeTestImplPath2, newLayoutTestLogic)
+	testing.SetRealm(testing.NewCodeRealm(IBCGovPath))
+	UpdateImpl(cross(cur), upgradeTestImplPath2)
+	uassert.True(t, ExtView("controls") == nil, "the stand-in keeps no controls extension")
+	rv := Routes()
+	uassert.True(t, rv != nil)
+	uassert.Equal(t, "route-1", rv.RouteOf("client-2"))
+	uassert.Equal(t, "route-1", rv.RetiredRouteOf("client-1"))
+	uassert.Equal(t, "client-2", rv.Client("route-1"))
+	// Its routes hold the controls in place: a version without them is
+	// refused.
+	uassert.True(t, strings.Contains(controlsContinuity(false), "cannot replace them once a route has them"))
+	// Its fee collectors too: the address of one is never registered as an
+	// implementation, by this proxy or the core's (which asks this app).
+	collector := chain.PackageAddress(upgradeTestImplPath3)
+	uassert.True(t, isFeeCollector(collector))
+	uassert.True(t, (&App{}).IsFeeCollector(collector))
+	uassert.False(t, isFeeCollector(chain.PackageAddress(upgradeTestImplPath)))
+	uassert.AbortsContains(t, cur, "is a route's fee collector", func() {
+		registerAs(cur, upgradeTestImplPath3, newUpgradeTestLogic)
+	})
+	testing.SetRealm(testing.NewCodeRealm(implPathPrefix + "vtest4"))
+	uassert.AbortsContains(t, cur, "wrapped "+upgradeTestImplPath3+" is a route's fee collector", func() {
+		RegisterImpl(cross(cur), newUpgradeTestLogic, "vtest", nil, false, upgradeTestImplPath3)
+	})
+}
+
+// holderTestLogic stands for a later implementation with a holder
+// operation.
+type holderTestLogic struct {
+	*upgradeTestLogic
+	holder address
+}
+
+func newHolderTestLogic(s Store) Logic {
+	return &holderTestLogic{upgradeTestLogic: &upgradeTestLogic{store: s, version: "vtest2"}}
+}
+
+func (l *holderTestLogic) HolderOp(_ int, rlm realm, holder address, op, params string) string {
+	if op != "convert" {
+		panic("unknown holder operation " + op)
+	}
+	l.holder = holder
+	return "converted " + params
+}
+
+// The proxy's holder entry point (ADR pr6375 §5.5) runs the active
+// implementation's operation with the caller as the holder; an
+// implementation without holder operations refuses every one, and the proxy
+// refuses a blocked holder.
+func TestHolderOp(cur realm, t *testing.T) {
+	resetUpgradeState()
+	defer resetUpgradeState()
+
+	user := chain.PackageAddress("gno.land/r/test/holder")
+	registerAs(cur, upgradeTestImplPath, newUpgradeTestLogic)
+	testing.SetRealm(testing.NewCodeRealm("gno.land/r/test/holder"))
+	uassert.AbortsContains(t, cur, `runs no holder operation "convert"`, func() { HolderOp(cross(cur), "convert", "x") })
+
+	registerAs(cur, upgradeTestImplPath2, newHolderTestLogic)
+	testing.SetRealm(testing.NewCodeRealm(IBCGovPath))
+	UpdateImpl(cross(cur), upgradeTestImplPath2)
+	testing.SetRealm(testing.NewCodeRealm("gno.land/r/test/holder"))
+	uassert.Equal(t, "converted 5", HolderOp(cross(cur), "convert", "5"))
+	uassert.Equal(t, user, impl.(*holderTestLogic).holder)
+	testing.SetRealm(testing.NewCodeRealm("gno.land/r/test/holder"))
+	uassert.AbortsContains(t, cur, "unknown holder operation other", func() { HolderOp(cross(cur), "other", "") })
+
+	blocked.Set(string(user), true)
+	testing.SetRealm(testing.NewCodeRealm("gno.land/r/test/holder"))
+	uassert.AbortsContains(t, cur, "is blocked", func() { HolderOp(cross(cur), "convert", "5") })
 }

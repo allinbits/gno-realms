@@ -30,13 +30,7 @@ func TestTokenToCoin(t *testing.T) {
 			"failure: invalid amount string",
 			ics20.NewToken(tokenDenom, "value"),
 			chain.Coin{},
-			"unable to parse amount \"value\" into uint256: strconv.ParseUint256",
-		},
-		{
-			"failure: above the coin maximum",
-			ics20.NewToken(tokenDenom, "9223372036854775808"),
-			chain.Coin{},
-			"amount 9223372036854775808 is above the chain's coin maximum",
+			"unable to parse amount \"value\" into int64: strconv.ParseInt",
 		},
 	}
 
@@ -53,5 +47,17 @@ func TestTokenToCoin(t *testing.T) {
 			uassert.Equal(t, tc.expCoin.Amount, coin.Amount)
 			uassert.Equal(t, tc.expCoin.Denom, coin.Denom)
 		})
+	}
+}
+
+func TestParseAmount64(t *testing.T) {
+	for s, want := range map[string]int64{"1": 1, "42": 42, "9223372036854775807": 9223372036854775807} {
+		got, err := ics20.ParseAmount64(s)
+		urequire.NoError(t, err)
+		uassert.Equal(t, want, got)
+	}
+	for _, s := range []string{"", "0", "01", "-1", "+1", " 1", "1 ", "1.0", "1e3", "0x10", "9223372036854775808", "99999999999999999999"} {
+		_, err := ics20.ParseAmount64(s)
+		uassert.Error(t, err, s)
 	}
 }

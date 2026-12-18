@@ -332,7 +332,9 @@ from the first block, the governor yields right after the deployment.
    anyone can execute it, so the check cannot wait until execution: a
    denom enablement recorded before the check could be executed by anyone
    before the launch is proven. If one was recorded early, cancel it
-   (`NewCancelRequest`) and record it again after the check. Ethereum activates its side by a governed kind 4
+   (`NewCancelRequest`) and record it again after the check. Enable each
+   denom here first, with `NewSetDenomRequest` (below), then activate its
+   token on Ethereum by a governed kind 4
    (`NewEthLimitsRequest`), which names the route by the **router's**
    client id, `core.CounterpartyClientID(clientID)` (`client-0` at
    launch), never by this chain's `clientID` (`ethereum-1`): the router's
@@ -341,14 +343,13 @@ from the first block, the governor yields right after the deployment.
    (2, 4, 5, 11, 13) refuse any id but the epoch client's counterparty, a
    gno client id with the router client it is paired with, and the
    decision is spent if the epoch moved between the request and its
-   recording (ADR 0004). Then enable each denom with
-   `NewSetDenomRequest`. For an Ethereum token (`mint`), name its decimals
-   (the ERC20's `decimals()`, 0 to 18; ADR 0005 "Voucher decimals") with
-   the request: the first receive creates the voucher with them, and from
-   then on they never change (a configuration naming others is refused when
-   built and when it executes), so verify them before the first receive; a
-   correction is a 7-day decision only while no voucher exists. An
-   `unescrow` denom takes 0. Before enabling a GRC20, review the token's code
+   recording (ADR 0004). The kind 4 carries the token's unit here (its
+   `shift`, ADR 0009), which the builder takes from the denom's
+   configuration, so it is refused for a token whose denom is not
+   configured yet. Until the kind 4 executes, Ethereum's limits for the
+   token are unset and it refuses every send and receive of it, so a send
+   from here meanwhile is refunded by its error acknowledgement: execute
+   the kind 4 promptly. Before enabling a GRC20, review the token's code
    and admin powers. Each transfer must move exactly the stated amount (no
    fee, tax or rounding), its balance queries must be truthful, and no
    balance may change on its own (no rebasing) or through a hook. Escrow
@@ -363,6 +364,29 @@ from the first block, the governor yields right after the deployment.
    happens, cancel the decision (`NewCancelRequest`) or execute it again
    once the token transfers; if executing it later would be unsafe, cancel
    it and propose it again.
+
+   **A minted denom's unit (ADR 0009, gno ADR pr6375 §5.5).** Amounts on
+   gno.land are `int64`, so an Ethereum token is kept to a governed number of
+   decimals while the wire and Ethereum keep all of them:
+   - Configure `decimals = min(the token's decimals, 6)` and
+     `shift = the token's decimals − decimals` (an 18-decimal token: 6 and
+     12; a 6-decimal token: 6 and 0). Fewer decimals for a token whose whole
+     supply would not fit 2^63 − 1 at 6. Check the bounds before proposing:
+     decimals is 0 to 18 and shift 0 to 28, so a token of more than 34
+     decimals takes `decimals = token decimals − 28` (the launch rule's
+     exception; the request is refused otherwise).
+     Every amount of the request (caps, fee, refund cap) is then in units
+     of 10^shift base units.
+   - The unit is fixed by the denom's first configuration: check it during
+     the 7 days before the enablement executes. A later request naming
+     another unit is refused.
+   - **Ethereum keeps the same unit.** The kind 4 (`NewEthLimitsRequest`,
+     in base units) carries the shift from the denom's configuration, and
+     Ethereum's transfer app refuses a send of the token that is not a whole
+     unit (10^shift base units) before escrowing anything. It also spends
+     a kind 4 whose limits cannot pass one unit: `maxPerMessage` and
+     `dayCap` 0 (no receives) or at least one unit, and a send interval,
+     `sendMin` to `sendMax` (0: no maximum), that holds a whole unit.
 6. Once the channel is bound (never before: see step 4), a client of a
    route is replaced with `NewReplaceRouteRequest` (an Active
    Ethereum client that is no route's client yet, authenticating the route's
@@ -1054,13 +1078,13 @@ incident name (1 to 32 characters of `a-z`, `0-9`, `-`).
 9. **Settle**, at most 64 items a decision, each record once:
    `NewSettleRequest(R, OLD, "seq:action:amount,…", INC)` (7 days):
    - proven refundable or collision: `1` with the amount minus `refunded`
-     (`0` for one refunded in full, which only settles it); a minted refund
-     is always paid by the settlement itself (ADR 0005); an escrowed refund
-     the free escrow cannot pay now is parked, owed and reserved, never
-     refusing the settlement, and paid by `ClaimRefunds` after the
-     reopening, as the escrow allows (an escrow a forged receive drained:
-     recapitalize it, step 10, or accept the deficit and reopen, the refund
-     then waiting for the escrow to be whole);
+     (`0` for one refunded in full, which only settles it); a refund the
+     supply (minted) or the free escrow (escrowed) cannot pay now is parked,
+     owed and reserved, never refusing the settlement, and paid by
+     `ClaimRefunds` after the reopening, as the supply's headroom or the
+     escrow allows (an escrow a forged receive drained: recapitalize it, step
+     10, or accept the deficit and reopen, the refund then waiting for the
+     escrow to be whole);
    - proven delivered, a queued refund none of which was paid: `2`, amount
      `0`;
    - proven delivered, no refund paid: `3`, amount `0`;
@@ -1094,9 +1118,7 @@ incident name (1 to 32 characters of `a-z`, `0-9`, `-`).
     loss once, from the payout chain's open balance: a mirror is never
     added. Then, on gno.land, per denom and incident (`Render("routes/R/losses")`,
     `Totals(R, denom)`): recapitalize an `unescrow` denom
-    (`NewRecapitalizeRequest(R, denom, amount, INC)`, `amount` at most
-    `2^63 - 1` for a coin denom, which one coin pays, any `uint256` for a
-    GRC20; then anyone pays it
+    (`NewRecapitalizeRequest(R, denom, amount, INC)`, then anyone pays it
     with `transfer.Recapitalize(R, authorizationID)`: the authorization id
     is the route's own numbering, not the ibcgov decision number; read it
     from the transfer app's `route_gov` event of the executed decision

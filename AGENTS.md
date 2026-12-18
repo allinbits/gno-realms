@@ -162,14 +162,14 @@ Most IBC functions require `MsgRun` (not `MsgCall`) because they take complex ar
 IBC voucher tokens (minted on RecvPacket for cross-chain tokens) use **GRC20 tokens** instead of native banker coins. This enables DeFi compatibility (Gnoswap, etc.) via the `grc20reg` registry.
 
 ### Key Dependencies
-- `gno.land/p/nt/grc20/v1` - GRC20 token implementation with `uint256` amounts (ADR 0005; `v0` counts in `int64` and is not used by the bridge). Interrealm v2 added a realm capability to the value-moving APIs: `token.RealmTeller(0, cur)` and `teller.TransferFrom(0, cur, from, to, amount)` take the `(_ int, rlm/cur realm, …)` non-crossing form. `PrivateLedger.Mint/Burn` move tokens without a realm arg.
-- `gno.land/r/nt/grc20reg/v1` - Global token registry of v1 tokens (`Register(cross(cur), token, slug)`, `Get`)
-- Amounts are `uint256` everywhere but native coins (`chain.Coin`, the banker), which stay `int64`: the transfer realm converts at that boundary only (`transfer.CoinAmount`, `coinOf`). `ufmt`/`uassert` take no `uint256`: format with `strconv.FormatUint256`, compare natively. On an Ethereum route every amount is at most `2^96 - 1` (`abi.MaxAmount`).
+- `gno.land/p/nt/grc20/v0` - GRC20 token implementation. Interrealm v2 added a realm capability to the value-moving APIs: `grc20.NewToken(0, rlm, name, symbol, decimals)`, `token.RealmTeller(0, cur)`, and `teller.TransferFrom(0, cur, from, to, amount)` all take the `(_ int, rlm/cur realm, …)` non-crossing form. `PrivateLedger.Mint/Burn` move tokens without a realm arg.
+- `gno.land/r/nt/grc20reg/v0` - Global token registry (`Register(cross(cur), token, slug)`, `Get`)
 
 ### How It Works
-- **OnRecvPacket (mint)**: `getOrCreateVoucher(ibcDenom, baseDenom, decimals)` creates a GRC20 token + registers in grc20reg, then `inst.ledger.Mint(receiver, amount)`. An ICS20 packet carries no token metadata: on an Ethereum route the voucher takes the decimals governance configured for the denom (`ibcgov.NewSetDenomRequest`'s trailing `decimals`, 0..18, `controls.DenomConfig.Decimals`; a change waits 7 days and is refused once the voucher exists), elsewhere 0. Amounts are base units either way (ADR 0005, "Voucher decimals").
-- **OnSendPacket (burn)**: `getGRC20(ibcDenom)` retrieves the token, then `inst.ledger.Burn(sender, amount)`
-- **Refund (ack error / timeout)**: `getGRC20(ibcDenom)` + `inst.ledger.Mint(sender, amount)` to re-mint
+- **Vouchers** are grc20 v0 tokens (`int64` amounts), one per voucher key: the IBC denom for a denom's first voucher, `<IBC denom>-<1..16 of a-z0-9>` for a later one in another unit (`VoucherKeyOf`, `VoucherDenom`; ADR 0009). `getOrCreateVoucher` creates the token and registers it in grc20reg; the proxy's `MintVoucher`/`BurnVoucher` move them, and every voucher entry point (`VoucherSend`, `VoucherApprove`, `VoucherBalanceOf`) names a voucher by its key and takes or returns amounts as decimal strings.
+- **Ethereum route (impl/controls/v0)**: a receive of a minted denom creates the voucher with the decimals governance configured (`ibcgov.NewSetDenomRequest`, `controls.DenomConfig.Decimals`, 0..18) and books a claim in the denom's unit of `10^Shift` base units: a wire amount that is not a whole unit, or more than `2^63 - 1` units, is refused with an error ack (ADR 0009, gno ADR pr6375 §5.5). The claim is minted when it is paid (`payOut`); a send burns the voucher and puts `Shift` zeros back on the wire; a refund mints it again.
+- **Other routes (impl/ics20/v0)**: a receive creates the voucher with 0 decimals and mints at once; a send burns; a refund (ack error / timeout) mints again.
+- ADR 0005 (`uint256` amounts, grc20 v1) is superseded by ADR 0009 on a chain without native `uint256`, such as gnoland-1; the two lines are not deployed together.
 
 ### What Uses Native Banker
 - **Escrow/unescrow** of native tokens (ugnot, etc.) still uses `chain/banker`
@@ -259,7 +259,7 @@ for _, tc := range testCases {
 - **`p/aib/ibc/lightclient/tendermint/testing/v0`** - `NewClientState()`, `GenValset()`, `GenConsensusState()`, `NewMsgHeader()`, `Hash()`, crypto helpers
 - **`p/aib/ibc/testing/v0`** - `NewExistenceProof()` for ICS-23 proofs
 - **`r/aib/ibc/apps/testing`** - Mock `IBCApp` that records all callback invocations; use `SetOnSendPacketReturn()` etc. to configure, `Report()` to verify
-- **`r/aib/ibc/apps/transfer`** - `GRC20BalanceOf(ibcDenom, addr)` to query voucher token balances; filetests mint vouchers via a real `RecvPacket` flow
+- **`r/aib/ibc/apps/transfer`** - `VoucherBalanceOf(key, addr)` to query a voucher balance (a decimal string); filetests mint vouchers via a real `RecvPacket` flow
 
 ### Assertion Libraries
 

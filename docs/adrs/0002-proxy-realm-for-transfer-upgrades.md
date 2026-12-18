@@ -5,6 +5,9 @@
 - Issue: [#22](https://github.com/allinbits/gno-realms/issues/22) (Use proxy realms)
 - Plan: [`docs/upgradability-plan.md`](../upgradability-plan.md), §5.3
 - Depends on: [ADR 0001](./0001-proxy-realm-for-core-upgrades.md)
+- Superseded in part by: [ADR 0009](./0009-limited-precision-on-int64.md)
+  (amounts are decimal strings at the proxy; vouchers are keyed apart from
+  denoms; holder operations)
 - Deciders: @tbruyelle
 
 ## Context
@@ -107,13 +110,20 @@ type Logic interface {
     Version() string
     OnInstall(_ int, rlm realm, prevPath, prevVersion string)
     Render(path string) string
-    Transfer(_ int, rlm realm, sent []chain.Coin, clientID, receiver, denom string, amount int64, timeoutTimestamp uint64, memo string) (types.MsgSendPacket, uint64)
+    Transfer(_ int, rlm realm, sent []chain.Coin, clientID, receiver, denom, amount string, timeoutTimestamp uint64, memo string) (types.MsgSendPacket, uint64)
     OnSendPacket(_ int, rlm realm, sourceClient, destinationClient string, sequence uint64, payload types.Payload) error
     OnRecvPacket(_ int, rlm realm, sourceClient, destinationClient string, sequence uint64, payload types.Payload) types.RecvPacketResult
     OnTimeoutPacket(_ int, rlm realm, sourceClient, destinationClient string, sequence uint64, payload types.Payload) error
     OnAcknowledgementPacket(_ int, rlm realm, sourceClient, destinationClient string, sequence uint64, acknowledgement []byte, payload types.Payload) error
 }
 ```
+
+`Transfer`'s amount is a decimal string, which the implementation reads into
+the type it counts in, and an implementation may offer holder operations
+through the optional `HolderLogic`, which the proxy's `HolderOp` runs (gno ADR
+pr6375 §5.5: the proxy is frozen, and a later implementation may count in a
+wider type or convert between two vouchers of a denom). A voucher is named by
+its key, apart from its denom (`GetOrCreateVoucher(denom, key, decimals)`).
 
 The callbacks mirror `p/aib/ibc/app.IBCApp` in the non-crossing form. The
 implementation holds the denom tracing, escrow and refund rules, and decides what

@@ -48,7 +48,7 @@ func main(cur realm) {
 	sender := testutils.TestAddress("sender")
 	testing.SetRealm(testing.NewUserRealm(sender))
 	testing.SetOriginSend(chain.NewCoins(chain.NewCoin("ugnot", 100)))
-	transfer.Transfer(cross(cur), clientID, "atone1user", "ugnot", 100, uint64(time.Now().Add(time.Hour).Unix()), "")
+	transfer.Transfer(cross(cur), clientID, "atone1user", "ugnot", "100", uint64(time.Now().Add(time.Hour).Unix()), "")
 	testing.SetOriginSend(nil)
 
 	receiver := testutils.TestAddress("receiver")
@@ -152,11 +152,11 @@ func main(cur realm) {
 // Output:
 // Payload proto: Ch90cmFuc2Zlci8wNy10ZW5kZXJtaW50LTQyL3Vnbm90EgMxMDAaCmF0b25lMXVzZXIiKGcxd2Zqa3hldGZ3ZWpoeWg2bHRhMDQ3aDZsdGEwNDdoNmxsbTgyeWw=
 // ----------- assert render total_escrow/ugnot before RecvPacket
-// {"denom":"ugnot","amount":"100","clients":[{"client":"07-tendermint-1","amount":"100"}]}
+// {"denom":"ugnot","amount":100,"clients":[{"client":"07-tendermint-1","amount":100}]}
 //
 // ack res: (2 gno.land/p/aib/ibc/types/v0.ResponseResultType)
 // ----------- assert render total_escrow/ugnot after RecvPacket
-// {"denom":"ugnot","amount":"0","clients":[{"client":"07-tendermint-1","amount":"0"}]}
+// {"denom":"ugnot","amount":0,"clients":[{"client":"07-tendermint-1","amount":0}]}
 
 // Events:
 // [

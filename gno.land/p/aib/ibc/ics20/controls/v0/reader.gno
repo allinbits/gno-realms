@@ -2,6 +2,7 @@ package controls
 
 import (
 	"encoding/hex"
+	"errors"
 	"strconv"
 	"strings"
 
@@ -178,6 +179,26 @@ func (rd Reader) Totals(route, denom string) (Totals, bool) {
 	return Totals{}, false
 }
 
+// TokenShift is the shift of the Ethereum token token on route
+// (Route.TokenShift).
+func (rd Reader) TokenShift(route, token string) (int, bool) {
+	if rt := rd.route(route); rt != nil {
+		return rt.TokenShift(token)
+	}
+	return 0, false
+}
+
+// Mirrored is a denom's balance of losses mirrored from Ethereum, in its
+// base units (ADR pr6375 §5.5).
+func (rd Reader) Mirrored(route, denom string) (Mirrored, bool) {
+	if rt := rd.route(route); rt != nil {
+		if d := rt.Denom(denom); d != nil {
+			return d.Mirror, true
+		}
+	}
+	return Mirrored{}, false
+}
+
 // Claim is a claim by packet key.
 func (rd Reader) Claim(route, key string) (Claim, bool) {
 	if rt := rd.route(route); rt != nil {
@@ -210,18 +231,20 @@ func (rd Reader) Voidable(route, key string, forged bool) bool {
 	return false
 }
 
-// Unrecovered is a route's economic open loss total.
-func (rd Reader) Unrecovered(route string) uint256 {
+// UnrecoveredDenoms is the number of a route's denoms with an open loss
+// (Route.UnrecoveredDenoms); Totals gives each denom's amount.
+func (rd Reader) UnrecoveredDenoms(route string) int {
 	if rt := rd.route(route); rt != nil {
-		return rt.Unrecovered()
+		return rt.UnrecoveredDenoms()
 	}
 	return 0
 }
 
-// Unresolved is a route's loss total still waiting for a restoring decision.
-func (rd Reader) Unresolved(route string) uint256 {
+// UnresolvedDenoms is the number of a route's denoms with a loss still
+// waiting for a restoring decision.
+func (rd Reader) UnresolvedDenoms(route string) int {
 	if rt := rd.route(route); rt != nil {
-		return rt.Unresolved()
+		return rt.UnresolvedDenoms()
 	}
 	return 0
 }
@@ -230,7 +253,7 @@ func (rd Reader) Unresolved(route string) uint256 {
 // now under the payouts epoch (epoch, as of epochAt) and lock, as PayClaims
 // would find them, computed on copies: the state does not change. A
 // recipient without a queue reads 0.
-func (rd Reader) Meters(route, denom string, to address, now, epoch, epochAt int64, lock uint256) (bridge, recipient uint256) {
+func (rd Reader) Meters(route, denom string, to address, now, epoch, epochAt, lock int64) (bridge, recipient int64) {
 	rt := rd.route(route)
 	if rt == nil {
 		return 0, 0
@@ -296,9 +319,7 @@ func (rd Reader) RoutesJSON(from string) string {
 // RouteJSON is a route's state for monitors (ADR pr6375 §7.11): its client,
 // its retired clients, its fee collector, its refused recipients, and per
 // denom the configuration, the meter levels as last refilled and the
-// accounting terms. "null" for an unknown route. Every amount is a decimal
-// string (a 256-bit value is lossy as a JSON number for readers that parse
-// doubles); heights, times and counts are numbers.
+// accounting terms. "null" for an unknown route.
 func (rd Reader) RouteJSON(route string) string {
 	rt := rd.route(route)
 	if rt == nil {
@@ -307,7 +328,7 @@ func (rd Reader) RouteJSON(route string) string {
 	var b strings.Builder
 	b.WriteString("{\"route\":" + q(rt.Key) + ",\"client\":" + q(rt.Client) + ",\"replaced\":" + strList(rt.Replaced) +
 		",\"enrolled\":" + itoa(rt.Enrolled) + ",\"activated\":" + itoa(rt.Activated) + ",\"closed\":" + strconv.FormatBool(rt.IsClosed()) + ",\"loss_closed\":" + strconv.FormatBool(rt.LossClosed()) + ",\"fee_collector\":" + q(string(rt.FeeCollector)) +
-		",\"refused_recipients\":" + strList(rt.Refused()) + ",\"protected_recipients\":" + strList(rt.Protected()) + ",\"unrecovered\":" + qu(rt.Unrecovered()) + ",\"unresolved\":" + qu(rt.Unresolved()) + ",\"denoms\":[")
+		",\"refused_recipients\":" + strList(rt.Refused()) + ",\"protected_recipients\":" + strList(rt.Protected()) + ",\"unrecovered_denoms\":" + itoa(int64(rt.UnrecoveredDenoms())) + ",\"unresolved_denoms\":" + itoa(int64(rt.UnresolvedDenoms())) + ",\"denoms\":[")
 	for i, name := range rt.Denoms() {
 		if i > 0 {
 			b.WriteString(",")
@@ -321,32 +342,36 @@ func (rd Reader) RouteJSON(route string) string {
 func denomJSON(d *Denom) string {
 	c, t := d.Config, d.Totals
 	return "{\"denom\":" + q(d.Name) + ",\"kind\":" + q(c.Kind) +
-		",\"cap_floor\":" + qu(c.CapFloor) + ",\"launch_cap_floor\":" + qu(d.LaunchCapFloor) +
-		",\"supply_cap\":" + qu(c.SupplyCap) + ",\"fee\":" + qu(c.Fee) + ",\"fee_floor\":" + qu(c.FeeFloor) +
-		",\"send_max\":" + qu(c.SendMax) + ",\"send_min\":" + qu(c.SendMin) + ",\"refund_cap\":" + qu(c.RefundCap) + ",\"remote\":" + q(c.Remote) +
-		",\"decimals\":" + itoa(int64(c.Decimals)) +
-		",\"meter\":{\"level\":" + qu(d.meter.Level) + ",\"at\":" + itoa(d.meter.At) + ",\"epoch\":" + itoa(d.meter.Epoch) + "}" +
-		",\"refund_meter\":{\"level\":" + qu(d.refundMeter.Level) + ",\"at\":" + itoa(d.refundMeter.At) + "}" +
+		",\"cap_floor\":" + itoa(c.CapFloor) + ",\"launch_cap_floor\":" + itoa(d.LaunchCapFloor) +
+		",\"supply_cap\":" + itoa(c.SupplyCap) + ",\"fee\":" + itoa(c.Fee) + ",\"fee_floor\":" + itoa(c.FeeFloor) +
+		",\"send_max\":" + itoa(c.SendMax) + ",\"send_min\":" + itoa(c.SendMin) + ",\"refund_cap\":" + itoa(c.RefundCap) + ",\"remote\":" + q(c.Remote) +
+		",\"decimals\":" + itoa(int64(c.Decimals)) + ",\"shift\":" + itoa(int64(c.Shift)) +
+		",\"meter\":{\"level\":" + itoa(d.meter.Level) + ",\"at\":" + itoa(d.meter.At) + ",\"epoch\":" + itoa(d.meter.Epoch) + "}" +
+		",\"refund_meter\":{\"level\":" + itoa(d.refundMeter.Level) + ",\"at\":" + itoa(d.refundMeter.At) + "}" +
 		",\"waiting\":" + itoa(int64(d.waiting.Size())) + ",\"queued_refunds\":" + itoa(int64(d.refundQueue.Size())) +
-		",\"totals\":{\"credited\":" + qu(t.Credited) + ",\"owed\":" + qu(t.Owed) + ",\"withheld\":" + qu(t.Withheld) +
-		",\"swept\":" + qu(t.Swept) + ",\"paid\":" + qu(t.Paid) + ",\"fees\":" + qu(t.Fees) +
-		",\"sweep_paid\":" + qu(t.SweepPaid) + ",\"outstanding\":" + qu(t.Outstanding) + ",\"returning\":" + qu(t.Returning) + ",\"proven_owed\":" + qu(t.ProvenOwed) + ",\"in_flight\":" + qu(t.InFlight) + ",\"sent\":" + qu(t.Sent) +
-		",\"send_fees\":" + qu(t.SendFees) + ",\"refunded\":" + qu(t.Refunded) + ",\"queued_refunds\":" + qu(t.QueuedRefunds) +
-		",\"lost\":" + qu(t.Lost) + ",\"recapitalized\":" + qu(t.Recapitalized) + ",\"reduced\":" + qu(t.Reduced) +
-		",\"accepted\":" + qu(t.Accepted) + ",\"unrecovered\":" + qu(t.Unrecovered()) + ",\"unresolved\":" + qu(t.Unresolved()) + "}}"
+		",\"totals\":{\"credited\":" + itoa(t.Credited) + ",\"owed\":" + itoa(t.Owed) + ",\"withheld\":" + itoa(t.Withheld) +
+		",\"swept\":" + itoa(t.Swept) + ",\"paid\":" + itoa(t.Paid) + ",\"fees\":" + itoa(t.Fees) +
+		",\"sweep_paid\":" + itoa(t.SweepPaid) + ",\"outstanding\":" + itoa(t.Outstanding) + ",\"returning\":" + itoa(t.Returning) + ",\"parked\":" + itoa(t.Parked) + ",\"proven_owed\":" + itoa(t.ProvenOwed) + ",\"in_flight\":" + itoa(t.InFlight) + ",\"sent\":" + itoa(t.Sent) +
+		",\"send_fees\":" + itoa(t.SendFees) + ",\"refunded\":" + itoa(t.Refunded) + ",\"queued_refunds\":" + itoa(t.QueuedRefunds) +
+		",\"lost\":" + itoa(t.Lost) + ",\"recapitalized\":" + itoa(t.Recapitalized) + ",\"reduced\":" + itoa(t.Reduced) +
+		",\"accepted\":" + itoa(t.Accepted) + ",\"unrecovered\":" + itoa(t.Unrecovered()) + ",\"unresolved\":" + itoa(t.Unresolved()) + "}" +
+		// Losses mirrored from Ethereum, exact in its base units (shift 0),
+		// apart from the owned losses above (ADR pr6375 §5.5).
+		",\"mirrored\":{\"shift\":0,\"lost\":" + q(d.Mirror.Lost()) + ",\"accepted\":" + q(d.Mirror.Accepted()) + ",\"unresolved\":" + q(d.Mirror.Unresolved()) + "}}"
 }
 
-// ClaimJSON is a claim's JSON.
-func ClaimJSON(c Claim) string {
-	return "{\"key\":" + q(c.Key) + ",\"denom\":" + q(c.Denom) + ",\"to\":" + q(string(c.To)) +
-		",\"amount\":" + qu(c.Amount) + ",\"paid\":" + qu(c.Paid) + ",\"reduced\":" + qu(c.Reduced) + ",\"fee\":" + qu(c.Fee) +
+// ClaimJSON is a claim's JSON; shift is its denom's (ADR pr6375 §5.5): every
+// amount of a record is in the denom's units.
+func ClaimJSON(c Claim, shift int) string {
+	return "{\"key\":" + q(c.Key) + ",\"denom\":" + q(c.Denom) + ",\"shift\":" + itoa(int64(shift)) + ",\"to\":" + q(string(c.To)) +
+		",\"amount\":" + itoa(c.Amount) + ",\"paid\":" + itoa(c.Paid) + ",\"reduced\":" + itoa(c.Reduced) + ",\"fee\":" + itoa(c.Fee) +
 		",\"state\":" + q(c.State) + ",\"by\":" + q(c.By) + ",\"at\":" + itoa(c.At) + ",\"height\":" + itoa(c.Height) +
 		",\"seq\":" + itoa(c.Seq) + "}"
 }
 
-// SweepJSON is a sweep entry's JSON.
-func SweepJSON(e SweepEntry) string {
-	return "{\"key\":" + q(e.Key) + ",\"denom\":" + q(e.Denom) + ",\"to\":" + q(e.To) + ",\"amount\":" + qu(e.Amount) + ",\"reduced\":" + qu(e.Reduced) +
+// SweepJSON is a sweep entry's JSON, with its denom's shift.
+func SweepJSON(e SweepEntry, shift int) string {
+	return "{\"key\":" + q(e.Key) + ",\"denom\":" + q(e.Denom) + ",\"shift\":" + itoa(int64(shift)) + ",\"to\":" + q(e.To) + ",\"amount\":" + itoa(e.Amount) + ",\"reduced\":" + itoa(e.Reduced) +
 		",\"reason\":" + q(e.Reason) + ",\"height\":" + itoa(e.Height) + ",\"voided\":" + strconv.FormatBool(e.Voided) +
 		",\"paid\":" + strconv.FormatBool(e.Paid) + ",\"paid_to\":" + q(e.PaidTo) + fromClaimJSON(e) + "}"
 }
@@ -356,18 +381,19 @@ func fromClaimJSON(e SweepEntry) string {
 	if !e.FromClaim {
 		return ""
 	}
-	return ",\"from_claim\":true,\"claim_paid\":" + qu(e.ClaimPaid)
+	return ",\"from_claim\":true,\"claim_paid\":" + itoa(e.ClaimPaid)
 }
 
 // SendJSON is a send record's JSON: the full packet (hex payload values), its
-// commitment, the send's metadata and what the callbacks attached.
-func SendJSON(r SendRecord) string {
+// commitment, the send's metadata and what the callbacks attached, with its
+// denom's shift: the packet's amount is the record's followed by shift zeros.
+func SendJSON(r SendRecord, shift int) string {
 	return "{\"key\":" + q(r.Key) + ",\"packet\":" + packetJSON(r.Packet) + ",\"commitment\":" + q(hex.EncodeToString(r.Commitment)) +
-		",\"sender\":" + q(string(r.Sender)) + ",\"receiver\":" + q(r.Receiver) + ",\"denom\":" + q(r.Denom) +
-		",\"kind\":" + q(r.Kind) + ",\"amount\":" + qu(r.Amount) + ",\"fee\":" + qu(r.Fee) +
+		",\"sender\":" + q(string(r.Sender)) + ",\"receiver\":" + q(r.Receiver) + ",\"denom\":" + q(r.Denom) + ",\"shift\":" + itoa(int64(shift)) +
+		",\"kind\":" + q(r.Kind) + ",\"amount\":" + itoa(r.Amount) + ",\"fee\":" + itoa(r.Fee) +
 		",\"sent_height\":" + itoa(r.SentHeight) + ",\"sent_at\":" + itoa(r.SentAt) + ",\"outcome\":" + q(r.Outcome) +
 		",\"processed_height\":" + itoa(r.ProcessedHeight) + ",\"processed_at\":" + itoa(r.ProcessedAt) +
-		",\"payment\":" + q(r.Payment) + ",\"refunded\":" + qu(r.Refunded) + ",\"settlement\":" + itoa(int64(r.Settlement)) + ",\"reservation\":" + qu(r.Reservation) + ",\"proven\":" + itoa(int64(r.Proven)) + ",\"proven_at\":" + strconv.FormatUint(r.ProvenAt, 10) + ",\"proven_by\":" + q(r.ProvenBy) + ",\"proven_gen\":" + strconv.FormatUint(r.ProvenGen, 10) + ",\"incident\":" + q(r.Incident) + "}"
+		",\"payment\":" + q(r.Payment) + ",\"refunded\":" + itoa(r.Refunded) + ",\"settlement\":" + itoa(int64(r.Settlement)) + ",\"reservation\":" + itoa(r.Reservation) + ",\"proven\":" + itoa(int64(r.Proven)) + ",\"proven_at\":" + strconv.FormatUint(r.ProvenAt, 10) + ",\"proven_by\":" + q(r.ProvenBy) + ",\"proven_gen\":" + strconv.FormatUint(r.ProvenGen, 10) + ",\"incident\":" + q(r.Incident) + "}"
 }
 
 func packetJSON(p types.Packet) string {
@@ -381,9 +407,15 @@ func packetJSON(p types.Packet) string {
 		strconv.FormatUint(p.TimeoutTimestamp, 10) + ",\"payloads\":[" + strings.Join(pl, ",") + "]}"
 }
 
-// LossJSON is a loss's JSON.
-func LossJSON(l Loss) string {
-	return "{\"key\":" + q(l.Key) + ",\"direction\":" + q(l.Direction) + ",\"denom\":" + q(l.Denom) + ",\"amount\":" + qu(l.Amount) + ",\"chain\":" + q(l.Chain) +
+// LossJSON is a loss's JSON, with its denom's shift.
+func LossJSON(l Loss, shift int) string {
+	// A mirror's amount is exact in Ethereum's base units (shift 0), a
+	// decimal string: it may pass int64 (ADR pr6375 §5.5).
+	amount := itoa(l.Amount)
+	if l.Base != "" {
+		shift, amount = 0, q(l.Base)
+	}
+	return "{\"key\":" + q(l.Key) + ",\"direction\":" + q(l.Direction) + ",\"denom\":" + q(l.Denom) + ",\"shift\":" + itoa(int64(shift)) + ",\"amount\":" + amount + ",\"chain\":" + q(l.Chain) +
 		",\"incident\":" + q(l.Incident) + ",\"cause\":" + q(l.Cause) + "}"
 }
 
@@ -416,7 +448,10 @@ func (rd Reader) ClaimsJSON(route, from string) string {
 	if rt == nil {
 		return emptyPage
 	}
-	return page(&rt.claims, from, func(v any) string { return ClaimJSON(*v.(*Claim)) })
+	return page(&rt.claims, from, func(v any) string {
+		c := v.(*Claim)
+		return ClaimJSON(*c, rt.ShiftOf(c.Denom))
+	})
 }
 
 // SweepsJSON is a page of a route's sweep entries, by packet key.
@@ -425,7 +460,10 @@ func (rd Reader) SweepsJSON(route, from string) string {
 	if rt == nil {
 		return emptyPage
 	}
-	return page(&rt.sweeps, from, func(v any) string { return SweepJSON(*v.(*SweepEntry)) })
+	return page(&rt.sweeps, from, func(v any) string {
+		e := v.(*SweepEntry)
+		return SweepJSON(*e, rt.ShiftOf(e.Denom))
+	})
 }
 
 // SendsJSON is a page of a route's send records, by packet key.
@@ -434,7 +472,10 @@ func (rd Reader) SendsJSON(route, from string) string {
 	if rt == nil {
 		return emptyPage
 	}
-	return page(&rt.sends, from, func(v any) string { return SendJSON(*v.(*SendRecord)) })
+	return page(&rt.sends, from, func(v any) string {
+		r := v.(*SendRecord)
+		return SendJSON(*r, rt.ShiftOf(r.Denom))
+	})
 }
 
 // LossesJSON is a page of a route's loss ledger.
@@ -443,5 +484,23 @@ func (rd Reader) LossesJSON(route, from string) string {
 	if rt == nil {
 		return emptyPage
 	}
-	return page(&rt.losses, from, func(v any) string { return LossJSON(*v.(*Loss)) })
+	return page(&rt.losses, from, func(v any) string {
+		l := v.(*Loss)
+		return LossJSON(*l, rt.ShiftOf(l.Denom))
+	})
+}
+
+// GovCheck validates a governance operation against the route's records,
+// changing nothing (Registry.Check), and gives its unit stamp (Route.Unit).
+func (rd Reader) GovCheck(op string, p Params) (unit string, queued bool, err error) {
+	if rd.r == nil {
+		return "", false, errors.New("controls: no route controls")
+	}
+	if queued, err = rd.r.Check(op, p); err != nil {
+		return "", false, err
+	}
+	if rt := rd.r.Route(p.Route); rt != nil {
+		unit = rt.Unit(op, p)
+	}
+	return unit, queued, nil
 }

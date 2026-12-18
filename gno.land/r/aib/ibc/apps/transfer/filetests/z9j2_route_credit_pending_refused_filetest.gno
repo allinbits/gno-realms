@@ -109,7 +109,7 @@ func main(cur realm) {
 	core.RegisterCounterparty(cross(cur), id, [][]byte{{}}, "client-0")
 	voucher := ics20.NewDenom(weth, ics20.NewHop("transfer", client)).IBCDenom()
 	execute(cur, govern(cur, ibcgov.NewEnrollRouteRequest(cross(cur), client, string(collector), bridge)))
-	execute(cur, govern(cur, ibcgov.NewSetDenomRequest(cross(cur), client, weth, "mint", 4_000, 10_000, 10, 1, 0, 0, 4_000, "", 6)))
+	execute(cur, govern(cur, ibcgov.NewSetDenomRequest(cross(cur), client, weth, "mint", "4000", "10000", "10", "1", "0", "0", "4000", "", 0, 0)))
 	switched := govern(cur, ibcgov.NewTransferUpdateImplRequest(cross(cur), self))
 	execute(cur, switched)
 	println("switch:", decided(switched), "| active:", transfer.ImplPath(), transfer.ImplVersion())
@@ -120,7 +120,7 @@ func main(cur realm) {
 	_, _, pending := core.PendingAsyncAck(client, 1)
 	println("acknowledgement pending:", pending, "| voucher token:", transfer.VoucherSymbol(voucher) != "")
 
-	credit := govern(cur, ibcgov.NewCreditRequest(cross(cur), client, controls.PacketKey(client, 1), voucher, string(bob), 50))
+	credit := govern(cur, ibcgov.NewCreditRequest(cross(cur), client, controls.PacketKey(client, 1), voucher, string(bob), "50"))
 	execute(cur, credit)
 	_, _, pending = core.PendingAsyncAck(client, 1)
 	println("credit:", decided(credit))

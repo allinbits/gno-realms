@@ -126,7 +126,7 @@ func main(cur realm) {
 	// Now send the voucher tokens back (burn)
 	testing.SetRealm(testing.NewUserRealm(signer))
 	println("signer voucher balance before Transfer:", transfer.VoucherBalanceOf(voucherDenom, signer))
-	sendPacket, sequence := transfer.Transfer(cross(cur), clientID, "atone1user", voucherDenom, 100, uint64(time.Now().Add(time.Hour).Unix()), "")
+	sendPacket, sequence := transfer.Transfer(cross(cur), clientID, "atone1user", voucherDenom, "100", uint64(time.Now().Add(time.Hour).Unix()), "")
 	println("\nsigner voucher balance after Transfer:", transfer.VoucherBalanceOf(voucherDenom, signer))
 
 	// UpdateClient to advance to height containing the ack proof
@@ -333,7 +333,7 @@ func main(cur realm) {
 //         "value": "0"
 //       }
 //     ],
-//     "pkg_path": "gno.land/p/nt/grc20/v1"
+//     "pkg_path": "gno.land/p/nt/grc20/v0"
 //   },
 //   {
 //     "type": "register",
@@ -355,7 +355,7 @@ func main(cur realm) {
 //         "value": "IBC-1"
 //       }
 //     ],
-//     "pkg_path": "gno.land/r/nt/grc20reg/v1"
+//     "pkg_path": "gno.land/r/nt/grc20reg/v0"
 //   },
 //   {
 //     "type": "Transfer",
@@ -377,7 +377,7 @@ func main(cur realm) {
 //         "value": "100"
 //       }
 //     ],
-//     "pkg_path": "gno.land/p/nt/grc20/v1"
+//     "pkg_path": "gno.land/p/nt/grc20/v0"
 //   },
 //   {
 //     "type": "fungible_token_packet",
@@ -485,7 +485,7 @@ func main(cur realm) {
 //         "value": "100"
 //       }
 //     ],
-//     "pkg_path": "gno.land/p/nt/grc20/v1"
+//     "pkg_path": "gno.land/p/nt/grc20/v0"
 //   },
 //   {
 //     "type": "ibc_transfer",
@@ -577,7 +577,7 @@ func main(cur realm) {
 //         "value": "100"
 //       }
 //     ],
-//     "pkg_path": "gno.land/p/nt/grc20/v1"
+//     "pkg_path": "gno.land/p/nt/grc20/v0"
 //   },
 //   {
 //     "type": "fungible_token_packet",

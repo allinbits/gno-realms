@@ -108,16 +108,30 @@ func Cell(s string) string { return gnowebInert(sanitize.TableCell(s)) }
 // gnoweb extension delimiters as in Cell.
 func Text(s string) string { return gnowebInert(sanitize.InlineText(s)) }
 
+// gnowebInert reads s as sanitize wrote it, a backslash escaping the byte
+// after it: an escaped or bare $ or @ becomes its character reference (a
+// sanitize that escapes $ itself writes \$, kept as one reference rather
+// than a backslash before one, which would show the reference's text), and
+// every other escape pair is kept as it is.
 func gnowebInert(s string) string {
 	out := make([]byte, 0, len(s))
 	for i := 0; i < len(s); i++ {
-		switch s[i] {
+		c := s[i]
+		if c == '\\' && i+1 < len(s) {
+			i++
+			c = s[i]
+			if c != '$' && c != '@' {
+				out = append(out, '\\', c)
+				continue
+			}
+		}
+		switch c {
 		case '$':
 			out = append(out, "&#36;"...)
 		case '@':
 			out = append(out, "&#64;"...)
 		default:
-			out = append(out, s[i])
+			out = append(out, c)
 		}
 	}
 	return string(out)

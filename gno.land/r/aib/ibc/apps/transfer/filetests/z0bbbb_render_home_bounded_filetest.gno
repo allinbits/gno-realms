@@ -56,7 +56,7 @@ func main(cur realm) {
 	testing.SetRealm(testing.NewUserRealm(testutils.TestAddress("sender")))
 	for i := 1; i <= n; i++ {
 		testing.SetOriginSend(chain.NewCoins(chain.NewCoin("ugnot", 1)))
-		transfer.Transfer(cross(cur), ufmt.Sprintf("07-tendermint-%d", i), "atone1user", "ugnot", 1, uint64(time.Now().Add(time.Hour).Unix()), "")
+		transfer.Transfer(cross(cur), ufmt.Sprintf("07-tendermint-%d", i), "atone1user", "ugnot", "1", uint64(time.Now().Add(time.Hour).Unix()), "")
 	}
 	testing.SetOriginSend(nil)
 
@@ -78,7 +78,7 @@ func main(cur realm) {
 	}
 
 	escrow := transfer.Render("total_escrow/ugnot")
-	println("total_escrow/ugnot amount 101:", strings.HasPrefix(escrow, `{"denom":"ugnot","amount":"101",`))
+	println("total_escrow/ugnot amount 101:", strings.HasPrefix(escrow, `{"denom":"ugnot","amount":101,`))
 	println("total_escrow/ugnot clients listed:", strings.Count(escrow, `"client":`))
 }
 

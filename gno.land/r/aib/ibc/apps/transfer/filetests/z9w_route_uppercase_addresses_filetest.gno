@@ -20,7 +20,7 @@ import (
 	"gno.land/r/aib/ibc/core"
 	_ "gno.land/r/aib/ibc/core/impl/v0"
 	"gno.land/r/aib/ibc/ibcgov"
-	"gno.land/r/nt/grc20reg/v1"
+	"gno.land/r/nt/grc20reg/v0"
 )
 
 // govRoute is the route this test's decisions name (ADR 0007: route-scoped
@@ -80,11 +80,11 @@ func setupRoute(cur realm) string {
 
 // send transfers amount of ugnot from sender to an Ethereum receiver, sending
 // coins with the call (the coins land at the transfer realm first).
-func send(cur realm, route string, amount uint256, coins int64, receiver string) uint64 {
+func send(cur realm, route string, amount, coins int64, receiver string) uint64 {
 	testing.IssueCoins(chain.PackageAddress(transfer.PkgPath), chain.NewCoins(chain.NewCoin("ugnot", coins)))
 	testing.SetRealm(testing.NewUserRealm(sender))
 	testing.SetOriginSend(chain.NewCoins(chain.NewCoin("ugnot", coins)))
-	_, seq := transfer.Transfer(cross(cur), route, receiver, "ugnot", amount, uint64(time.Now().Add(time.Hour).Unix()), "")
+	_, seq := transfer.Transfer(cross(cur), route, receiver, "ugnot", strconv.FormatInt(amount, 10), uint64(time.Now().Add(time.Hour).Unix()), "")
 	testing.SetOriginSend(nil)
 	testing.SetRealm(testing.NewCodeRealm("gno.land/r/aib/main"))
 	return seq
@@ -92,8 +92,8 @@ func send(cur realm, route string, amount uint256, coins int64, receiver string)
 
 // recv delivers a packet from Ethereum to the transfer app as the core does
 // after verifying its proof.
-func recv(cur realm, route string, seq uint64, denom, receiver string, amount uint256) types.RecvPacketResult {
-	data := ics20.NewFungibleTokenPacketData(denom, strconv.FormatUint256(amount, 10), "0x5f67a5398d91087d1b37a8a43436196a7830867f", receiver, "")
+func recv(cur realm, route string, seq uint64, denom, receiver string, amount int64) types.RecvPacketResult {
+	data := ics20.NewFungibleTokenPacketData(denom, strconv.FormatInt(amount, 10), "0x5f67a5398d91087d1b37a8a43436196a7830867f", receiver, "")
 	bz, err := abi.Marshal(data)
 	if err != nil {
 		panic(err)
@@ -112,20 +112,20 @@ func ugnot(a address) int64 { return banker.NewReadonlyBanker().GetCoin(a, "ugno
 
 func state(route string, seq uint64) string {
 	c, _ := controlsView().Claim(route, controls.PacketKey(route, seq))
-	return c.State + " paid " + strconv.FormatUint256(c.Paid, 10) + " of " + strconv.FormatUint256(c.Amount, 10)
+	return c.State + " paid " + strconv.FormatInt(c.Paid, 10) + " of " + strconv.FormatInt(c.Amount, 10)
 }
 
 func totals(route string) string {
 	t, _ := controlsView().Totals(route, "ugnot")
-	return "owed " + strconv.FormatUint256(t.Owed, 10) + " withheld " + strconv.FormatUint256(t.Withheld, 10) +
-		" swept " + strconv.FormatUint256(t.Swept, 10) + " lost " + strconv.FormatUint256(t.Lost, 10) +
-		" unrecovered " + strconv.FormatUint256(t.Unrecovered(), 10)
+	return "owed " + strconv.FormatInt(t.Owed, 10) + " withheld " + strconv.FormatInt(t.Withheld, 10) +
+		" swept " + strconv.FormatInt(t.Swept, 10) + " lost " + strconv.FormatInt(t.Lost, 10) +
+		" unrecovered " + strconv.FormatInt(t.Unrecovered(), 10)
 }
 
-func recapitalize(cur realm, route string, id int64, amount uint256) {
-	testing.IssueCoins(chain.PackageAddress(transfer.PkgPath), chain.NewCoins(chain.NewCoin("ugnot", int64(amount))))
+func recapitalize(cur realm, route string, id, amount int64) {
+	testing.IssueCoins(chain.PackageAddress(transfer.PkgPath), chain.NewCoins(chain.NewCoin("ugnot", amount)))
 	testing.SetRealm(testing.NewUserRealm(funder))
-	testing.SetOriginSend(chain.NewCoins(chain.NewCoin("ugnot", int64(amount))))
+	testing.SetOriginSend(chain.NewCoins(chain.NewCoin("ugnot", amount)))
 	transfer.Recapitalize(cross(cur), route, id)
 	testing.SetOriginSend(nil)
 	testing.SetRealm(testing.NewCodeRealm("gno.land/r/aib/main"))
@@ -152,7 +152,7 @@ const weth = "0x457df1a9866af7b6a78eeba9291fc3e58b4d864b"
 // uppercase seat flags as its holder.
 func main(cur realm) {
 	route := setupRoute(cur)
-	execute(cur, govern(cur, ibcgov.NewSetDenomRequest(cross(cur), route, weth, "mint", 4_000, 10_000, 10, 1, 0, 0, 4_000, "", 0)))
+	execute(cur, govern(cur, ibcgov.NewSetDenomRequest(cross(cur), route, weth, "mint", "4000", "10000", "10", "1", "0", "0", "4000", "", 0, 0)))
 	voucher := ics20.NewDenom(weth, ics20.NewHop("transfer", route)).IBCDenom()
 
 	recv(cur, route, 1, weth, "not-an-address", 300)
@@ -164,10 +164,10 @@ func main(cur realm) {
 	// recipient is credited under its canonical spelling, which can spend it,
 	// and an uppercase spender's allowance is its canonical one's.
 	testing.SetRealm(testing.NewUserRealm(carol))
-	transfer.VoucherSend(cross(cur), voucher, address(strings.ToUpper(string(bob))), 40)
-	transfer.VoucherApprove(cross(cur), voucher, address(strings.ToUpper(string(bob))), 10)
+	transfer.VoucherSend(cross(cur), voucher, address(strings.ToUpper(string(bob))), "40")
+	transfer.VoucherApprove(cross(cur), voucher, address(strings.ToUpper(string(bob))), "10")
 	testing.SetRealm(testing.NewUserRealm(bob))
-	transfer.VoucherSend(cross(cur), voucher, carol, 15)
+	transfer.VoucherSend(cross(cur), voucher, carol, "15")
 	testing.SetRealm(testing.NewCodeRealm("gno.land/r/aib/main"))
 	token := grc20reg.Get(transfer.PkgPath + "." + transfer.VoucherSymbol(voucher))
 	println("bob's vouchers:", transfer.VoucherBalanceOf(voucher, bob), "| bob's allowance from carol:", token.Allowance(carol, bob),

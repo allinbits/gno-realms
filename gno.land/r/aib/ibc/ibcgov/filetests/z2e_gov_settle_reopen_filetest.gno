@@ -80,6 +80,8 @@ func main(cur realm) {
 		"0:3:0",       // no sequence
 		"1:3:0,1:2:0", // a sequence twice
 		"1:1:x",       // not a number
+		"1:3:00",      // not canonical (ADR pr6375 §5.5)
+		"1:1:0100",    // a leading zero
 		"1:3:0,2:3:0,3:3:0,4:3:0,5:3:0,6:3:0,7:3:0,8:3:0,9:3:0", // more than 8
 	} {
 		println(items+":", revive(func() { govern(cur, ibcgov.NewEthSettleRequest(cross(cur), govRoute, "client-0", items)) }))
@@ -147,7 +149,9 @@ func main(cur realm) {
 // 1:6:0: ibcgov: not a settlement item, or a sequence named twice in its direction: 1:6:0
 // 0:3:0: ibcgov: not a settlement item, or a sequence named twice in its direction: 0:3:0
 // 1:3:0,1:2:0: ibcgov: not a settlement item, or a sequence named twice in its direction: 1:2:0
-// 1:1:x: ibcgov: amount: strconv.ParseUint256: parsing "x": invalid syntax
+// 1:1:x: ibcgov: amount: "x" is not a canonical decimal
+// 1:3:00: ibcgov: amount: "00" is not a canonical decimal
+// 1:1:0100: ibcgov: amount: "0100" is not a canonical decimal
 // 1:3:0,2:3:0,3:3:0,4:3:0,5:3:0,6:3:0,7:3:0,8:3:0,9:3:0: ibcgov: name 1 to 8 settlement items
 // settle of no router client: ibcgov: not an Ethereum router client id: abc
 // reopen of no router client: ibcgov: not an Ethereum router client id: channel-1

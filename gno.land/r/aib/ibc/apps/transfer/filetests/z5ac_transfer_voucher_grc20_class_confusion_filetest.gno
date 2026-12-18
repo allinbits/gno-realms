@@ -49,7 +49,7 @@ func main(cur realm) {
 	println("GRC20 balance before Transfer:", grc20test.BalanceOf(owner))
 
 	testing.SetRealm(testing.NewUserRealm(owner))
-	transfer.Transfer(cross(cur), clientB, "atone1user", voucherDenom, 100, uint64(time.Now().Add(time.Hour).Unix()), "")
+	transfer.Transfer(cross(cur), clientB, "atone1user", voucherDenom, "100", uint64(time.Now().Add(time.Hour).Unix()), "")
 
 	println("voucher balance after Transfer:", transfer.VoucherBalanceOf(voucherDenom, owner))
 	println("GRC20 balance after Transfer:", grc20test.BalanceOf(owner))

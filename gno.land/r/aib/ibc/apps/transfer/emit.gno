@@ -10,15 +10,16 @@ import "chain"
 
 // EmitTransfer emits ibc_transfer, the record of a send accepted by
 // OnSendPacket.
-func EmitTransfer(_ int, rlm realm, sender, receiver, denom, amount, memo string) {
+func EmitTransfer(_ int, rlm realm, sender, receiver, denom, amount, memo string, extra ...string) {
 	assertProxyRealm(0, rlm)
-	chain.Emit(EventTypeTransfer,
+	attrs := []string{
 		AttributeKeySender, sender,
 		AttributeKeyReceiver, receiver,
 		AttributeKeyDenom, denom,
 		AttributeKeyAmount, amount,
 		AttributeKeyMemo, memo,
-	)
+	}
+	chain.Emit(EventTypeTransfer, append(attrs, extra...)...)
 }
 
 // EmitPacket emits fungible_token_packet with the given key/value pairs: the
@@ -29,14 +30,15 @@ func EmitPacket(_ int, rlm realm, attrs ...string) {
 }
 
 // EmitTimeout emits timeout, the refund of a timed-out send.
-func EmitTimeout(_ int, rlm realm, receiver, denom, amount, memo string) {
+func EmitTimeout(_ int, rlm realm, receiver, denom, amount, memo string, extra ...string) {
 	assertProxyRealm(0, rlm)
-	chain.Emit(EventTypeTimeout,
+	attrs := []string{
 		AttributeKeyReceiver, receiver,
 		AttributeKeyDenom, denom,
 		AttributeKeyAmount, amount,
 		AttributeKeyMemo, memo,
-	)
+	}
+	chain.Emit(EventTypeTimeout, append(attrs, extra...)...)
 }
 
 // EmitDenom emits denomination, the first sighting of a voucher denom.

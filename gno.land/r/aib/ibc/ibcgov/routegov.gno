@@ -4,7 +4,6 @@ import (
 	"strconv"
 
 	"gno.land/p/aib/decisions/v0"
-	"gno.land/p/aib/ibc/ics20/controls/v0"
 	"gno.land/p/nt/avl/v0"
 	"gno.land/r/aib/ibc/apps/transfer"
 	"gno.land/r/aib/ibc/core"
@@ -456,7 +455,7 @@ func routeKeyOf(id string) string {
 	if routes.Has(id) {
 		return id
 	}
-	if rd, ok := transfer.ExtView("controls").(controls.Reader); ok {
+	if rd := transfer.Routes(); rd != nil {
 		if k := rd.RouteOf(id); k != "" {
 			return k
 		}
@@ -486,9 +485,8 @@ func mustEnrolledGov(route string) *routeGov {
 	return g
 }
 
-// transferView is the transfer app's controls, read only; not Valid when the
-// transfer app keeps none.
-func transferView() controls.Reader {
-	rd, _ := transfer.ExtView("controls").(controls.Reader)
-	return rd
+// transferView is the transfer app's route topology, nil when the transfer
+// app keeps no route controls.
+func transferView() transfer.RouteView {
+	return transfer.Routes()
 }

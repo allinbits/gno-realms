@@ -12,7 +12,7 @@ import (
 	"gno.land/p/aib/encoding/abi/v0"
 	"gno.land/p/aib/encoding/ethaddr/v0"
 	"gno.land/p/aib/ibc/app/v0"
-	"gno.land/p/aib/ibc/ics20/controls/v0"
+	"gno.land/p/aib/ibc/ics20/govop/v0"
 	"gno.land/p/aib/ibc/types/v0"
 	"gno.land/p/nt/ufmt/v0"
 	"gno.land/r/aib/ibc/apps/transfer"
@@ -1342,10 +1342,10 @@ func ApplyEpochNotice(cur realm, e uint32, client, path string) {
 // retireForGov retires the gno client c for governance: for good if a route
 // replacement retired it for transfers, otherwise for the gov port.
 func retireForGov(cur realm, c string) {
-	rd, _ := transfer.ExtView("controls").(controls.Reader)
+	rd := transfer.Routes()
 	switch {
 	case core.IsClientRetired(c):
-	case rd.Valid() && rd.RetiredRouteOf(c) != "":
+	case rd != nil && rd.RetiredRouteOf(c) != "":
 		core.RetireClient(cross(cur), c)
 	case !core.IsClientRetiredFor(c, GovPort):
 		core.RetireClientPort(cross(cur), c, GovPort)
@@ -1790,6 +1790,21 @@ func mustHexBytes(s string) []byte {
 	return b
 }
 
+// mustUint256 reads an amount of an Ethereum-bound decision, in Ethereum's
+// base units: a canonical decimal (govop.IsAmount: no sign, no leading zero,
+// at most 78 digits), as every ibcgov builder takes amounts (ADR pr6375
+// §5.5), and at most 2^256 - 1.
+func mustUint256(name, s string) abi.Value {
+	if !govop.IsAmount(s) {
+		panic("ibcgov: " + name + ": " + strconv.Quote(s) + " is not a canonical decimal")
+	}
+	v, err := abi.Uint256Decimal(s)
+	if err != nil {
+		panic("ibcgov: " + name + ": " + err.Error())
+	}
+	return v
+}
+
 func ethAddrText(a [20]byte) string { return ethaddr.Address(a).String() }
 
 // NewEthCancelRequest (kind 1) cancels Ethereum-bound decisions of the
@@ -1884,17 +1899,27 @@ func NewEthSeatsRequest(cur realm, route, changes string) Request {
 // NewEthLimitsRequest (kind 4) sets a token's limits on the route, named by
 // its router client clientID (currentRouterClient): per-message maximum,
 // day cap, refund cap, and for Ethereum-native tokens the send maximum and
-// minimum (0 unset), in base units (the uint256 of the kind's tuple).
-// IBCAdmin applies a pure lowering at recording, anything else after 7
-// days.
-func NewEthLimitsRequest(cur realm, route, clientID, token string, maxPerMessage, dayCap, refundCap, sendMax, sendMin uint256) Request {
+// minimum (0 unset), in base units as decimal digits. The kind 4 also
+// carries the token's shift, its unit on gno.land (ADR pr6375 §5.5), which
+// this builder takes from the route's denom for the token
+// (transfer.Routes().TokenShift), so Ethereum's transfer app refuses a send
+// that is not a whole unit here: configure the denom on gno.land first. The
+// first build fixes a denom's unit at its first configuration. IBCAdmin
+// applies a pure tightening at recording (a coarser unit is one), anything
+// else after 7 days.
+func NewEthLimitsRequest(cur realm, route, clientID, token, maxPerMessage, dayCap, refundCap, sendMax, sendMin string) Request {
 	g := mustEnrolledGov(route)
 	p := ethRouteParams(g, KindLimits, clientID, currentRouterClient)
 	tok := mustEthAddr(token)
+	shift, ok := view().TokenShift(g.key, ethaddr.Address(tok).Lower())
+	if !ok {
+		panic("ibcgov: route " + g.key + " configures no denom for " + ethAddrText(tok) + " on gno.land: configure it first (its unit is the limits' shift)")
+	}
 	p.params = abi.Encode(abi.String(clientID), abi.Address(tok),
-		abi.Uint256Of(maxPerMessage), abi.Uint256Of(dayCap), abi.Uint256Of(refundCap), abi.Uint256Of(sendMax), abi.Uint256Of(sendMin))
-	text := "limits of " + ethAddrText(tok) + " on " + clientID + ": maxPerMessage=" + controls.Decimal(maxPerMessage) + " dayCap=" + controls.Decimal(dayCap) +
-		" refundCap=" + controls.Decimal(refundCap) + " sendMax=" + controls.Decimal(sendMax) + " sendMin=" + controls.Decimal(sendMin)
+		mustUint256("maxPerMessage", maxPerMessage), mustUint256("dayCap", dayCap), mustUint256("refundCap", refundCap),
+		mustUint256("sendMax", sendMax), mustUint256("sendMin", sendMin), abi.Uint64(uint64(shift)))
+	text := "limits of " + ethAddrText(tok) + " on " + clientID + ": maxPerMessage=" + maxPerMessage + " dayCap=" + dayCap +
+		" refundCap=" + refundCap + " sendMax=" + sendMax + " sendMin=" + sendMin + " shift=" + strconv.Itoa(shift)
 	return ethRequestP(cur, g, "limits", text, p)
 }
 
@@ -2359,7 +2384,7 @@ func NewEthRouteSettingsRequest(cur realm, route, clientID string, quarantineSec
 // send records of clientId, the router client a route replacement retired
 // (ADR pr6375 §5.4, §7.12; routeRouterClient): items is a comma-separated
 // list of "sequence:action:amount" (amount in base units as decimal
-// digits, below 2^256), at most 8, each sequence once:
+// digits), at most 8, each sequence once:
 //
 //   - 1 a genuine refund: pay its remainder, amount exactly the entitlement
 //     minus what was already refunded (a refund is never cut short), 0 for one
@@ -2395,15 +2420,13 @@ func NewEthSettleRequest(cur realm, route, clientID, items string) Request {
 		if err1 != nil || err2 != nil || seq == 0 || seen[settleItemKey(seq, action)] || action < 1 || action > 5 {
 			panic("ibcgov: not a settlement item, or a sequence named twice in its direction: " + it)
 		}
-		amount, err := strconv.ParseUint256(parts[2], 10)
-		if err != nil {
-			panic("ibcgov: amount: " + err.Error())
-		}
-		if ((action == 4 || action == 5) && amount == 0) || ((action == 2 || action == 3) && amount != 0) {
+		amount := mustUint256("amount", parts[2])
+		zero := strings.TrimLeft(parts[2], "0") == ""
+		if ((action == 4 || action == 5) && zero) || ((action == 2 || action == 3) && !zero) {
 			panic("ibcgov: a forged refund or receive names its positive amount, a rejection or a delivery 0: " + it)
 		}
 		seen[settleItemKey(seq, action)] = true
-		vals = append(vals, abi.Tuple(abi.Uint64(seq), abi.Uint64(action), abi.Uint256Of(amount)))
+		vals = append(vals, abi.Tuple(abi.Uint64(seq), abi.Uint64(action), amount))
 	}
 	p.params = abi.Encode(abi.String(clientID), abi.Array(vals...))
 	return ethRequestP(cur, g, "settle", "settle sends of "+clientID+": "+strings.Join(list, ","), p)
